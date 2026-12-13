@@ -1,0 +1,18 @@
+# FreeCast IPTV
+
+An ad-free, fast Android IPTV player built for massive M3U / `m3u_plus` playlists with **Starred Groups**, **Starred Channels**, instant SQLite search, **Media3 (ExoPlayer)** playback, and **Google Cast (Chromecast)** support.
+
+## Features
+- **Streaming M3U / `m3u_plus` Parser:** Streams large playlists line-by-line into an indexed Room SQLite database without running out of memory.
+- **Starred Groups & Starred Channels:** Pin your favorite groups and channels to the top and to the dedicated **Starred** tab. Stars are stored in separate tables so refreshing your playlist never wipes them.
+- **Fast Search & Filtering:** Filter groups by **Starred**, **Live TV**, **Movies**, **Series**, or search across all channels globally.
+- **ExoPlayer (Media3) Playback:** Supports `.ts`, `.m3u8`, `.mp4`, and `.mkv` streams with a configurable User-Agent, inline player for quick channel zapping, fullscreen landscape mode, and a **TS ↔ HLS** format toggle.
+- **Chromecast + Local Cast Proxy:** Automatically converts `.ts` links to `.m3u8` (HLS) for Chromecast and runs a lightweight local Wi-Fi HTTP proxy to inject CORS headers and User-Agent. Includes an external player handoff button as a fallback.
+
+## Building
+
+```bash
+gradle assembleRelease
+```
+
+The compact R8-minified APK is generated at `app/build/outputs/apk/release/app-release.apk`.

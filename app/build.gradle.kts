@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.streamcast.iptv"
+        applicationId = "com.freecast.iptv"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

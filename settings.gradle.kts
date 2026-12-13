@@ -16,5 +16,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "StreamCastIPTV"
+rootProject.name = "FreeCastIPTV"
 include(":app")

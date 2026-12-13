@@ -179,7 +179,7 @@ fun MainScreen(
                     } else {
                         Column {
                             Text(
-                                text = "StreamCast IPTV",
+                                text = "FreeCast IPTV",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -383,7 +383,7 @@ private fun WelcomeSetupView(
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "Welcome to StreamCast IPTV",
+            text = "Welcome to FreeCast IPTV",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = TextPrimary
