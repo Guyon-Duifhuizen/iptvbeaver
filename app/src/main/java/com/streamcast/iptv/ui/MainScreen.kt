@@ -184,18 +184,30 @@ fun MainScreen(
                             )
                         }
                     } else {
-                        Column {
-                            Text(
-                                text = "FreeCast IPTV",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.res.painterResource(
+                                    id = com.streamcast.iptv.R.drawable.ic_brand_logo
+                                ),
+                                contentDescription = "FreeCast IPTV logo",
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                             )
-                            if (totalChannels > 0) {
+                            Spacer(Modifier.width(10.dp))
+                            Column {
                                 Text(
-                                    text = "%,d channels loaded".format(totalChannels),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                    text = "FreeCast IPTV",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                if (totalChannels > 0) {
+                                    Text(
+                                        text = "%,d channels loaded".format(totalChannels),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
                             }
                         }
                     }
@@ -381,11 +393,14 @@ private fun WelcomeSetupView(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            imageVector = Icons.Default.LiveTv,
-            contentDescription = null,
-            tint = AccentBlue,
-            modifier = Modifier.size(64.dp)
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(
+                id = com.streamcast.iptv.R.drawable.ic_brand_logo
+            ),
+            contentDescription = "FreeCast IPTV logo",
+            modifier = Modifier
+                .size(88.dp)
+                .clip(RoundedCornerShape(22.dp))
         )
         Spacer(Modifier.height(16.dp))
         Text(

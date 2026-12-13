@@ -174,6 +174,12 @@ fun SettingsDialog(
                     enabled = !syncState.isSyncing,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Text(
+                    text = "FreeCast IPTV v1.3.0 • Ad-free",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
             }
         },
         confirmButton = {
