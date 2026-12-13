@@ -1,6 +1,8 @@
 package com.streamcast.iptv.data
 
 import com.streamcast.iptv.parser.M3uParser
+import com.streamcast.iptv.parser.XtreamCredentials
+import com.streamcast.iptv.parser.XtreamParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -15,7 +17,7 @@ class IptvRepository(
 ) {
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS) // Large M3U files can take time to stream
+        .readTimeout(180, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -74,7 +76,8 @@ class IptvRepository(
     }
 
     /**
-     * Streams the M3U URL from the network and writes channels in batches into Room.
+     * Syncs either via Xtream Codes JSON API (player_api.php) when an Xtream URL (get.php or
+     * player_api.php) is detected, or falls back to streaming M3U parsing for standard M3U URLs.
      * Starred groups and starred channels live in separate tables and are preserved across syncs.
      */
     suspend fun syncPlaylist(
@@ -84,10 +87,112 @@ class IptvRepository(
     ): Int = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty()) throw IllegalArgumentException("Playlist URL cannot be empty")
+        val ua = userAgent.ifBlank { UserSettings.DEFAULT_USER_AGENT }
 
+        val xtreamCreds = XtreamCredentials.fromUrl(cleanUrl)
+        val total = if (xtreamCreds != null) {
+            try {
+                syncViaXtreamApi(xtreamCreds, ua, onProgress)
+            } catch (xtreamError: Exception) {
+                // If player_api.php isn't supported on this server, fall back to direct M3U download
+                try {
+                    syncViaM3u(cleanUrl, ua, onProgress)
+                } catch (_: Exception) {
+                    throw xtreamError
+                }
+            }
+        } else {
+            syncViaM3u(cleanUrl, ua, onProgress)
+        }
+
+        if (total == 0) {
+            throw IOException("No channels found. Check that your URL and account are active.")
+        }
+
+        preferences.savePlaylistUrl(cleanUrl)
+        preferences.setLastSyncedAt(System.currentTimeMillis())
+        total
+    }
+
+    private suspend fun syncViaXtreamApi(
+        creds: XtreamCredentials,
+        userAgent: String,
+        onProgress: (Int) -> Unit
+    ): Int {
+        // 1) Fetch live categories
+        val liveCategories = fetchJsonStream(creds.apiUrl("get_live_categories"), userAgent) { stream ->
+            XtreamParser.parseCategories(stream)
+        }
+
+        // Clear existing channels only after we confirmed the server responded cleanly
+        dao.clearChannels()
+
+        // 2) Stream live channels
+        var total = fetchJsonStream(creds.apiUrl("get_live_streams"), userAgent) { stream ->
+            XtreamParser.parseStreams(
+                inputStream = stream,
+                categories = liveCategories,
+                creds = creds,
+                isVod = false,
+                startingCount = 0
+            ) { batch, count ->
+                dao.insertChannels(batch)
+                onProgress(count)
+            }
+        }
+
+        // 3) Optionally load VOD (Movies) — don't fail the whole sync if VOD is unavailable
+        try {
+            val vodCategories = fetchJsonStream(creds.apiUrl("get_vod_categories"), userAgent) { stream ->
+                XtreamParser.parseCategories(stream)
+            }
+            total = fetchJsonStream(creds.apiUrl("get_vod_streams"), userAgent) { stream ->
+                XtreamParser.parseStreams(
+                    inputStream = stream,
+                    categories = vodCategories,
+                    creds = creds,
+                    isVod = true,
+                    startingCount = total
+                ) { batch, count ->
+                    dao.insertChannels(batch)
+                    onProgress(count)
+                }
+            }
+        } catch (_: Exception) {
+            // Keep live channels even if VOD endpoint fails or times out
+        }
+
+        return total
+    }
+
+    private suspend fun <T> fetchJsonStream(
+        url: String,
+        userAgent: String,
+        block: suspend (java.io.InputStream) -> T
+    ): T {
         val request = Request.Builder()
-            .url(cleanUrl)
-            .header("User-Agent", userAgent.ifBlank { UserSettings.DEFAULT_USER_AGENT })
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "application/json, */*")
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Server returned HTTP ${response.code}: ${response.message}")
+            }
+            val body = response.body ?: throw IOException("Empty response body from server")
+            return block(body.byteStream())
+        }
+    }
+
+    private suspend fun syncViaM3u(
+        url: String,
+        userAgent: String,
+        onProgress: (Int) -> Unit
+    ): Int {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
             .header("Accept", "*/*")
             .build()
 
@@ -98,18 +203,10 @@ class IptvRepository(
             val body = response.body ?: throw IOException("Empty response body from server")
 
             dao.clearChannels()
-            val total = M3uParser.parseStream(body.byteStream()) { batch, totalSoFar ->
+            return M3uParser.parseStream(body.byteStream()) { batch, totalSoFar ->
                 dao.insertChannels(batch)
                 onProgress(totalSoFar)
             }
-
-            if (total == 0) {
-                throw IOException("No channels found in playlist. Check that the URL is a valid M3U link.")
-            }
-
-            preferences.savePlaylistUrl(cleanUrl)
-            preferences.setLastSyncedAt(System.currentTimeMillis())
-            total
         }
     }
 }
