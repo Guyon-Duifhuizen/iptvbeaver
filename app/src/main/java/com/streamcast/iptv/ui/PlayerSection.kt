@@ -70,6 +70,7 @@ fun VideoPlayerPanel(
     channel: ChannelItem,
     streamUrl: String,
     userAgent: String,
+    bufferPreset: com.streamcast.iptv.data.BufferPreset,
     playerManager: PlayerManager,
     castState: CastUiState,
     isFullscreen: Boolean,
@@ -88,8 +89,8 @@ fun VideoPlayerPanel(
     var retryNonce by remember { mutableIntStateOf(0) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
-    val exoPlayer = remember(userAgent) {
-        playerManager.getOrCreatePlayer(userAgent)
+    val exoPlayer = remember(userAgent, bufferPreset) {
+        playerManager.getOrCreatePlayer(userAgent, bufferPreset)
     }
 
     DisposableEffect(exoPlayer) {
@@ -112,7 +113,7 @@ fun VideoPlayerPanel(
         }
     }
 
-    LaunchedEffect(streamUrl, userAgent, castState.isConnected, retryNonce) {
+    LaunchedEffect(streamUrl, userAgent, bufferPreset, castState.isConnected, retryNonce) {
         if (castState.isConnected) {
             playerManager.pause()
             isBuffering = false
@@ -120,7 +121,7 @@ fun VideoPlayerPanel(
         } else {
             errorMessage = null
             isBuffering = true
-            playerManager.playUrl(streamUrl, userAgent)
+            playerManager.playUrl(streamUrl, userAgent, bufferPreset)
         }
     }
 

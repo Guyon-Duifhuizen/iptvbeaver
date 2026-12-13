@@ -92,6 +92,8 @@ class LocalCastProxy(
         socket.use { s ->
             try {
                 s.soTimeout = 30_000
+                s.tcpNoDelay = true
+                s.sendBufferSize = 256 * 1024
                 val reader = BufferedReader(InputStreamReader(s.getInputStream()))
                 val requestLine = reader.readLine() ?: return
                 val parts = requestLine.split(" ")
@@ -194,7 +196,7 @@ class LocalCastProxy(
                 out.flush()
 
                 if (!isHead) {
-                    val buffer = ByteArray(32 * 1024)
+                    val buffer = ByteArray(128 * 1024)
                     val stream = body.byteStream()
                     while (true) {
                         val read = stream.read(buffer)

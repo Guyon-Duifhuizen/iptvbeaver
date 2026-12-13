@@ -11,11 +11,55 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "streamcast_prefs")
 
+enum class BufferPreset(
+    val key: String,
+    val label: String,
+    val description: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val playbackStartMs: Int,
+    val rebufferMs: Int
+) {
+    FAST_ZAP(
+        key = "FAST_ZAP",
+        label = "Fast Zap",
+        description = "Fastest channel switching (3s buffer)",
+        minBufferMs = 3_000,
+        maxBufferMs = 25_000,
+        playbackStartMs = 1_000,
+        rebufferMs = 2_000
+    ),
+    BALANCED(
+        key = "BALANCED",
+        label = "Balanced",
+        description = "Smooth HD & 4K playback (8s buffer)",
+        minBufferMs = 8_000,
+        maxBufferMs = 50_000,
+        playbackStartMs = 2_000,
+        rebufferMs = 4_000
+    ),
+    SMOOTH_4K(
+        key = "SMOOTH_4K",
+        label = "Smooth 4K",
+        description = "Extra anti-stutter headroom for 4K 60fps (15s buffer)",
+        minBufferMs = 15_000,
+        maxBufferMs = 90_000,
+        playbackStartMs = 3_500,
+        rebufferMs = 6_000
+    );
+
+    companion object {
+        fun fromKey(key: String?): BufferPreset =
+            entries.firstOrNull { it.key == key } ?: BALANCED
+    }
+}
+
 data class UserSettings(
     val playlistUrl: String = "",
     val userAgent: String = DEFAULT_USER_AGENT,
     val preferHlsForCast: Boolean = true,
-    val useLocalCastProxy: Boolean = true,
+    val useLocalCastProxy: Boolean = false,
+    val bufferPreset: BufferPreset = BufferPreset.BALANCED,
     val lastSyncedAt: Long = 0L
 ) {
     companion object {
@@ -29,6 +73,7 @@ class PlaylistPreferences(private val context: Context) {
         val USER_AGENT = stringPreferencesKey("user_agent")
         val PREFER_HLS_FOR_CAST = booleanPreferencesKey("prefer_hls_for_cast")
         val USE_LOCAL_CAST_PROXY = booleanPreferencesKey("use_local_cast_proxy")
+        val BUFFER_PRESET = stringPreferencesKey("buffer_preset")
         val LAST_SYNCED_AT = longPreferencesKey("last_synced_at")
     }
 
@@ -37,7 +82,8 @@ class PlaylistPreferences(private val context: Context) {
             playlistUrl = prefs[Keys.PLAYLIST_URL] ?: "",
             userAgent = prefs[Keys.USER_AGENT] ?: UserSettings.DEFAULT_USER_AGENT,
             preferHlsForCast = prefs[Keys.PREFER_HLS_FOR_CAST] ?: true,
-            useLocalCastProxy = prefs[Keys.USE_LOCAL_CAST_PROXY] ?: true,
+            useLocalCastProxy = prefs[Keys.USE_LOCAL_CAST_PROXY] ?: false,
+            bufferPreset = BufferPreset.fromKey(prefs[Keys.BUFFER_PRESET]),
             lastSyncedAt = prefs[Keys.LAST_SYNCED_AT] ?: 0L
         )
     }
@@ -58,6 +104,10 @@ class PlaylistPreferences(private val context: Context) {
 
     suspend fun setUseLocalCastProxy(enabled: Boolean) {
         context.dataStore.edit { it[Keys.USE_LOCAL_CAST_PROXY] = enabled }
+    }
+
+    suspend fun setBufferPreset(preset: BufferPreset) {
+        context.dataStore.edit { it[Keys.BUFFER_PRESET] = preset.key }
     }
 
     suspend fun setLastSyncedAt(timestamp: Long) {

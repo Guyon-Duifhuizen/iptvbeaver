@@ -130,6 +130,7 @@ fun MainScreen(
             channel = ch,
             streamUrl = activeStreamUrlOverride ?: ch.streamUrl,
             userAgent = settings.userAgent,
+            bufferPreset = settings.bufferPreset,
             playerManager = playerManager,
             castState = castState,
             isFullscreen = true,
@@ -296,6 +297,7 @@ fun MainScreen(
                     channel = ch,
                     streamUrl = activeStreamUrlOverride ?: ch.streamUrl,
                     userAgent = settings.userAgent,
+                    bufferPreset = settings.bufferPreset,
                     playerManager = playerManager,
                     castState = castState,
                     isFullscreen = false,
@@ -373,7 +375,9 @@ fun MainScreen(
             syncState = syncState,
             onDismiss = { showSettings = false },
             onSyncPlaylist = { url, ua -> viewModel.syncPlaylist(url, ua) },
-            onSaveCastSettings = { hls, proxy, ua -> viewModel.updateCastSettings(hls, proxy, ua) }
+            onSaveCastSettings = { hls, proxy, ua, preset ->
+                viewModel.updateCastSettings(hls, proxy, ua, preset)
+            }
         )
     }
 }

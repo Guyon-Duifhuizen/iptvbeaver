@@ -99,12 +99,14 @@ class IptvRepository(
         playlistUrl: String? = null,
         userAgent: String? = null,
         preferHlsForCast: Boolean? = null,
-        useLocalCastProxy: Boolean? = null
+        useLocalCastProxy: Boolean? = null,
+        bufferPreset: BufferPreset? = null
     ) {
         playlistUrl?.let { preferences.savePlaylistUrl(it) }
         userAgent?.let { preferences.saveUserAgent(it) }
         preferHlsForCast?.let { preferences.setPreferHlsForCast(it) }
         useLocalCastProxy?.let { preferences.setUseLocalCastProxy(it) }
+        bufferPreset?.let { preferences.setBufferPreset(it) }
     }
 
     /**

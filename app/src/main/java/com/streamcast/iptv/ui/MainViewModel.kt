@@ -209,12 +209,18 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
         _syncState.value = _syncState.value.copy(error = null, successMessage = null)
     }
 
-    fun updateCastSettings(preferHls: Boolean, useProxy: Boolean, userAgent: String) {
+    fun updateCastSettings(
+        preferHls: Boolean,
+        useProxy: Boolean,
+        userAgent: String,
+        bufferPreset: com.streamcast.iptv.data.BufferPreset
+    ) {
         viewModelScope.launch {
             repo.saveSettings(
                 userAgent = userAgent,
                 preferHlsForCast = preferHls,
-                useLocalCastProxy = useProxy
+                useLocalCastProxy = useProxy,
+                bufferPreset = bufferPreset
             )
         }
     }

@@ -1,11 +1,11 @@
 package com.streamcast.iptv.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,6 +15,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -30,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.streamcast.iptv.data.BufferPreset
 import com.streamcast.iptv.data.UserSettings
 
 @Composable
@@ -38,12 +41,13 @@ fun SettingsDialog(
     syncState: SyncState,
     onDismiss: () -> Unit,
     onSyncPlaylist: (url: String, userAgent: String) -> Unit,
-    onSaveCastSettings: (preferHls: Boolean, useProxy: Boolean, userAgent: String) -> Unit
+    onSaveCastSettings: (preferHls: Boolean, useProxy: Boolean, userAgent: String, bufferPreset: BufferPreset) -> Unit
 ) {
     var playlistUrl by remember(settings.playlistUrl) { mutableStateOf(settings.playlistUrl) }
     var userAgent by remember(settings.userAgent) { mutableStateOf(settings.userAgent) }
     var preferHls by remember(settings.preferHlsForCast) { mutableStateOf(settings.preferHlsForCast) }
     var useProxy by remember(settings.useLocalCastProxy) { mutableStateOf(settings.useLocalCastProxy) }
+    var bufferPreset by remember(settings.bufferPreset) { mutableStateOf(settings.bufferPreset) }
 
     AlertDialog(
         onDismissRequest = { if (!syncState.isSyncing) onDismiss() },
@@ -74,7 +78,7 @@ fun SettingsDialog(
 
                 Button(
                     onClick = {
-                        onSaveCastSettings(preferHls, useProxy, userAgent)
+                        onSaveCastSettings(preferHls, useProxy, userAgent, bufferPreset)
                         onSyncPlaylist(playlistUrl, userAgent)
                     },
                     enabled = !syncState.isSyncing && playlistUrl.isNotBlank(),
@@ -118,6 +122,43 @@ fun SettingsDialog(
                 HorizontalDivider(color = SurfaceElevated)
 
                 Text(
+                    text = "Playback Smoothness (Phone)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BufferPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = bufferPreset == preset,
+                            onClick = {
+                                bufferPreset = preset
+                                onSaveCastSettings(preferHls, useProxy, userAgent, preset)
+                            },
+                            label = { Text(preset.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AccentBlue.copy(alpha = 0.22f),
+                                selectedLabelColor = AccentBlue
+                            )
+                        )
+                    }
+                }
+
+                Text(
+                    text = bufferPreset.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                HorizontalDivider(color = SurfaceElevated)
+
+                Text(
                     text = "TV Casting Options",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -140,7 +181,7 @@ fun SettingsDialog(
                         checked = preferHls,
                         onCheckedChange = {
                             preferHls = it
-                            onSaveCastSettings(it, useProxy, userAgent)
+                            onSaveCastSettings(it, useProxy, userAgent, bufferPreset)
                         }
                     )
                 }
@@ -152,7 +193,7 @@ fun SettingsDialog(
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Local Cast Proxy", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Adds CORS headers & User-Agent on your Wi-Fi so Chromecast can load IPTV streams",
+                            "Keep OFF for direct 4K TV streaming. Turn ON only if a channel refuses to cast.",
                             color = TextSecondary,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -161,7 +202,7 @@ fun SettingsDialog(
                         checked = useProxy,
                         onCheckedChange = {
                             useProxy = it
-                            onSaveCastSettings(preferHls, it, userAgent)
+                            onSaveCastSettings(preferHls, it, userAgent, bufferPreset)
                         }
                     )
                 }
@@ -176,7 +217,7 @@ fun SettingsDialog(
                 )
 
                 Text(
-                    text = "FreeCast IPTV v1.3.0 • Ad-free",
+                    text = "FreeCast IPTV v1.4.0 • Ad-free",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -186,7 +227,7 @@ fun SettingsDialog(
             TextButton(
                 enabled = !syncState.isSyncing,
                 onClick = {
-                    onSaveCastSettings(preferHls, useProxy, userAgent)
+                    onSaveCastSettings(preferHls, useProxy, userAgent, bufferPreset)
                     onDismiss()
                 }
             ) {
