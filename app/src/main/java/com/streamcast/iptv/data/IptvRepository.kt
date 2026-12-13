@@ -29,13 +29,45 @@ class IptvRepository(
         contentType: String,
         onlyStarred: Boolean,
         query: String
-    ): Flow<List<GroupSummary>> = dao.observeGroups(contentType, onlyStarred, query)
+    ): Flow<List<GroupSummary>> = kotlinx.coroutines.flow.combine(
+        dao.observeRawGroups(contentType, query),
+        dao.observeStarredGroupNames()
+    ) { rawGroups, starredNames ->
+        val starredSet = starredNames.toHashSet()
+        rawGroups.mapNotNull { row ->
+            val starred = row.name in starredSet
+            if (onlyStarred && !starred) null
+            else GroupSummary(name = row.name, channelCount = row.channelCount, isStarred = starred)
+        }
+    }
+
+    fun observeStarredGroupNames(): Flow<Set<String>> =
+        kotlinx.coroutines.flow.combine(dao.observeStarredGroupNames()) { arr ->
+            arr[0].toHashSet()
+        }
+
+    fun observeStarredChannelUrls(): Flow<Set<String>> =
+        kotlinx.coroutines.flow.combine(dao.observeStarredChannelUrls()) { arr ->
+            arr[0].toHashSet()
+        }
 
     fun observeChannelsInGroup(groupName: String, query: String): Flow<List<ChannelItem>> =
-        dao.observeChannelsInGroup(groupName, query)
+        kotlinx.coroutines.flow.combine(
+            dao.observeRawChannelsInGroup(groupName, query),
+            dao.observeStarredChannelUrls()
+        ) { channels, starredUrls ->
+            val starredSet = starredUrls.toHashSet()
+            channels.map { it.copy(isStarred = it.streamUrl in starredSet) }
+        }
 
     fun searchChannelsGlobal(contentType: String, query: String): Flow<List<ChannelItem>> =
-        dao.searchChannelsGlobal(contentType, query)
+        kotlinx.coroutines.flow.combine(
+            dao.searchRawChannelsGlobal(contentType, query),
+            dao.observeStarredChannelUrls()
+        ) { channels, starredUrls ->
+            val starredSet = starredUrls.toHashSet()
+            channels.map { it.copy(isStarred = it.streamUrl in starredSet) }
+        }
 
     fun observeStarredChannels(query: String): Flow<List<ChannelItem>> =
         dao.observeStarredChannels(query)

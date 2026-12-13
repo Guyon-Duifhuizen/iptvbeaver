@@ -126,14 +126,14 @@ class LocalCastProxy(
                     }
 
                 val targetUrl = URLDecoder.decode(encodedUrl, "UTF-8")
-                proxyRequest(targetUrl, rangeHeader, out)
+                proxyRequest(targetUrl, rangeHeader, isHead = (method == "HEAD"), out = out)
             } catch (_: Exception) {
                 // Client disconnected or network interrupted
             }
         }
     }
 
-    private fun proxyRequest(targetUrl: String, rangeHeader: String?, out: OutputStream) {
+    private fun proxyRequest(targetUrl: String, rangeHeader: String?, isHead: Boolean, out: OutputStream) {
         val reqBuilder = Request.Builder()
             .url(targetUrl)
             .header("User-Agent", userAgent)
@@ -162,7 +162,7 @@ class LocalCastProxy(
                 val bytes = rewritten.toByteArray(Charsets.UTF_8)
                 val headers = buildString {
                     append("HTTP/1.1 200 OK\r\n")
-                    append("Content-Type: application/vnd.apple.mpegurl\r\n")
+                    append("Content-Type: application/x-mpegurl\r\n")
                     append("Content-Length: ${bytes.size}\r\n")
                     append("Access-Control-Allow-Origin: *\r\n")
                     append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
@@ -171,7 +171,9 @@ class LocalCastProxy(
                     append("Connection: close\r\n\r\n")
                 }
                 out.write(headers.toByteArray(Charsets.UTF_8))
-                out.write(bytes)
+                if (!isHead) {
+                    out.write(bytes)
+                }
                 out.flush()
             } else {
                 val statusLine = if (resp.code == 206) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
@@ -191,14 +193,16 @@ class LocalCastProxy(
                 out.write(headers.toByteArray(Charsets.UTF_8))
                 out.flush()
 
-                val buffer = ByteArray(32 * 1024)
-                val stream = body.byteStream()
-                while (true) {
-                    val read = stream.read(buffer)
-                    if (read <= 0) break
-                    out.write(buffer, 0, read)
+                if (!isHead) {
+                    val buffer = ByteArray(32 * 1024)
+                    val stream = body.byteStream()
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                    }
+                    out.flush()
                 }
-                out.flush()
             }
         }
     }

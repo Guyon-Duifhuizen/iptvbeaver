@@ -87,6 +87,8 @@ fun MainScreen(
     val channelInGroupQuery by viewModel.channelInGroupQuery.collectAsState()
     val globalSearchQuery by viewModel.globalSearchQuery.collectAsState()
     val groups by viewModel.groups.collectAsState()
+    val starredGroupNames by viewModel.starredGroupNames.collectAsState()
+    val starredChannelUrls by viewModel.starredChannelUrls.collectAsState()
     val starredGroups by viewModel.starredGroups.collectAsState()
     val starredChannels by viewModel.starredChannels.collectAsState()
     val channelsInGroup by viewModel.channelsInSelectedGroup.collectAsState()
@@ -97,6 +99,11 @@ fun MainScreen(
     val castState by castController.state.collectAsState()
 
     var showSettings by remember { mutableStateOf(false) }
+
+    // Keep CastController aware of the currently playing channel so connecting Cast mid-playback casts immediately
+    androidx.compose.runtime.LaunchedEffect(activeChannel, activeStreamUrlOverride, settings) {
+        castController.updateActiveChannel(activeChannel, settings, activeStreamUrlOverride)
+    }
 
     BackHandler(enabled = isFullscreen || activeChannel != null || selectedGroup != null) {
         when {
@@ -118,7 +125,7 @@ fun MainScreen(
 
     // Fullscreen video mode
     if (isFullscreen && activeChannel != null) {
-        val ch = activeChannel!!
+        val ch = activeChannel!!.let { it.copy(isStarred = it.streamUrl in starredChannelUrls) }
         VideoPlayerPanel(
             channel = ch,
             streamUrl = activeStreamUrlOverride ?: ch.streamUrl,
@@ -131,7 +138,7 @@ fun MainScreen(
             onToggleFormat = { viewModel.toggleActiveStreamFormat() },
             onCastTogglePlayPause = { castController.togglePlayPause() },
             onCastDisconnect = { castController.stopCasting() },
-            onRecast = { castController.castChannel(ch, settings) },
+            onRecast = { castController.castChannel(ch, settings, activeStreamUrlOverride) },
             onClose = {
                 onSetFullscreen(false)
                 playerManager.pause()
@@ -196,8 +203,7 @@ fun MainScreen(
                 actions = {
                     if (selectedGroup != null) {
                         val grpName = selectedGroup!!
-                        val isGrpStarred = groups.firstOrNull { it.name == grpName }?.isStarred
-                            ?: starredGroups.any { it.name == grpName }
+                        val isGrpStarred = grpName in starredGroupNames
                         IconButton(onClick = { viewModel.toggleStarGroup(grpName) }) {
                             Icon(
                                 imageVector = if (isGrpStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
@@ -273,7 +279,7 @@ fun MainScreen(
         ) {
             // Inline Player at top when a channel is active
             if (activeChannel != null) {
-                val ch = activeChannel!!
+                val ch = activeChannel!!.let { it.copy(isStarred = it.streamUrl in starredChannelUrls) }
                 VideoPlayerPanel(
                     channel = ch,
                     streamUrl = activeStreamUrlOverride ?: ch.streamUrl,
@@ -286,7 +292,7 @@ fun MainScreen(
                     onToggleFormat = { viewModel.toggleActiveStreamFormat() },
                     onCastTogglePlayPause = { castController.togglePlayPause() },
                     onCastDisconnect = { castController.stopCasting() },
-                    onRecast = { castController.castChannel(ch, settings) },
+                    onRecast = { castController.castChannel(ch, settings, activeStreamUrlOverride) },
                     onClose = {
                         playerManager.pause()
                         viewModel.closePlayer()

@@ -30,6 +30,7 @@ class CastController(context: Context) {
 
     private var castContext: CastContext? = null
     private var lastChannel: ChannelItem? = null
+    private var lastStreamUrlOverride: String? = null
     private var lastSettings: UserSettings = UserSettings()
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
@@ -40,7 +41,7 @@ class CastController(context: Context) {
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             val name = session.castDevice?.friendlyName ?: "TV"
             _state.value = CastUiState(isConnected = true, deviceName = name, statusMessage = "Connected to $name")
-            lastChannel?.let { castChannel(it, lastSettings) }
+            lastChannel?.let { castChannel(it, lastSettings, lastStreamUrlOverride) }
         }
 
         override fun onSessionStartFailed(session: CastSession, error: Int) {
@@ -59,6 +60,7 @@ class CastController(context: Context) {
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             val name = session.castDevice?.friendlyName ?: "TV"
             _state.value = CastUiState(isConnected = true, deviceName = name)
+            lastChannel?.let { castChannel(it, lastSettings, lastStreamUrlOverride) }
         }
 
         override fun onSessionResumeFailed(session: CastSession, error: Int) {
@@ -91,14 +93,30 @@ class CastController(context: Context) {
         proxy.stop()
     }
 
-    fun castChannel(channel: ChannelItem, settings: UserSettings): Boolean {
+    /**
+     * Remembers the currently playing channel so that if the user taps the Cast button
+     * mid-playback, the channel automatically starts casting the moment the TV connects.
+     */
+    fun updateActiveChannel(channel: ChannelItem?, settings: UserSettings, streamUrlOverride: String? = null) {
         lastChannel = channel
+        lastStreamUrlOverride = streamUrlOverride
+        lastSettings = settings
+    }
+
+    fun castChannel(
+        channel: ChannelItem,
+        settings: UserSettings,
+        streamUrlOverride: String? = null
+    ): Boolean {
+        lastChannel = channel
+        lastStreamUrlOverride = streamUrlOverride
         lastSettings = settings
         val session = castContext?.sessionManager?.currentCastSession ?: return false
         if (!session.isConnected) return false
 
+        val effectiveUrl = streamUrlOverride ?: channel.streamUrl
         val target = StreamUrlHelper.prepareForCast(
-            originalUrl = channel.streamUrl,
+            originalUrl = effectiveUrl,
             contentType = channel.contentType,
             preferHls = settings.preferHlsForCast
         )

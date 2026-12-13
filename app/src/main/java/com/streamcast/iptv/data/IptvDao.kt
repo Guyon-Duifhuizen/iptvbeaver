@@ -6,6 +6,11 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+data class RawGroupRow(
+    val name: String,
+    val channelCount: Int
+)
+
 @Dao
 interface IptvDao {
 
@@ -18,53 +23,54 @@ interface IptvDao {
     @Query("SELECT COUNT(*) FROM channels")
     fun observeTotalChannelCount(): Flow<Int>
 
+    /**
+     * Stable alphabetical ordering so starring a group never causes it to jump/disappear
+     * from the user's current scroll position. Star state is merged in-memory in <1ms.
+     */
     @Query(
         """
-        SELECT c.groupName AS name,
-               COUNT(*) AS channelCount,
-               CASE WHEN sg.groupName IS NOT NULL THEN 1 ELSE 0 END AS isStarred
-        FROM channels c
-        LEFT JOIN starred_groups sg ON c.groupName = sg.groupName
-        WHERE (:contentType = 'ALL' OR c.contentType = :contentType)
-          AND (:onlyStarred = 0 OR sg.groupName IS NOT NULL)
-          AND (:query = '' OR c.groupName LIKE '%' || :query || '%')
-        GROUP BY c.groupName
-        ORDER BY isStarred DESC, c.groupName COLLATE NOCASE ASC
+        SELECT groupName AS name, COUNT(*) AS channelCount
+        FROM channels
+        WHERE (:contentType = 'ALL' OR contentType = :contentType)
+          AND (:query = '' OR groupName LIKE '%' || :query || '%')
+        GROUP BY groupName
+        ORDER BY groupName COLLATE NOCASE ASC
         """
     )
-    fun observeGroups(
+    fun observeRawGroups(
         contentType: String,
-        onlyStarred: Boolean,
         query: String
-    ): Flow<List<GroupSummary>>
+    ): Flow<List<RawGroupRow>>
+
+    @Query("SELECT groupName FROM starred_groups ORDER BY starredAt DESC")
+    fun observeStarredGroupNames(): Flow<List<String>>
+
+    @Query("SELECT streamUrl FROM starred_channels ORDER BY starredAt DESC")
+    fun observeStarredChannelUrls(): Flow<List<String>>
 
     @Query(
         """
-        SELECT c.id, c.name, c.groupName, c.logoUrl, c.streamUrl, c.tvgId, c.contentType,
-               CASE WHEN sc.streamUrl IS NOT NULL THEN 1 ELSE 0 END AS isStarred
-        FROM channels c
-        LEFT JOIN starred_channels sc ON c.streamUrl = sc.streamUrl
-        WHERE c.groupName = :groupName
-          AND (:query = '' OR c.name LIKE '%' || :query || '%')
-        ORDER BY isStarred DESC, c.id ASC
+        SELECT id, name, groupName, logoUrl, streamUrl, tvgId, contentType, 0 AS isStarred
+        FROM channels
+        WHERE groupName = :groupName
+          AND (:query = '' OR name LIKE '%' || :query || '%')
+        ORDER BY id ASC
         LIMIT 1000
         """
     )
-    fun observeChannelsInGroup(groupName: String, query: String): Flow<List<ChannelItem>>
+    fun observeRawChannelsInGroup(groupName: String, query: String): Flow<List<ChannelItem>>
 
     @Query(
         """
-        SELECT c.id, c.name, c.groupName, c.logoUrl, c.streamUrl, c.tvgId, c.contentType,
-               CASE WHEN sc.streamUrl IS NOT NULL THEN 1 ELSE 0 END AS isStarred
-        FROM channels c
-        LEFT JOIN starred_channels sc ON c.streamUrl = sc.streamUrl
-        WHERE (:contentType = 'ALL' OR c.contentType = :contentType)
-          AND (c.name LIKE '%' || :query || '%' OR c.groupName LIKE '%' || :query || '%')
-        ORDER BY isStarred DESC, c.name COLLATE NOCASE ASC
+        SELECT id, name, groupName, logoUrl, streamUrl, tvgId, contentType, 0 AS isStarred
+        FROM channels
+        WHERE (:contentType = 'ALL' OR contentType = :contentType)
+          AND (name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
+        ORDER BY name COLLATE NOCASE ASC
         LIMIT 250
         """
     )
-    fun searchChannelsGlobal(contentType: String, query: String): Flow<List<ChannelItem>>
+    fun searchRawChannelsGlobal(contentType: String, query: String): Flow<List<ChannelItem>>
 
     @Query(
         """

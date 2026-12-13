@@ -83,6 +83,12 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
         repo.observeGroups(type, onlyStarred, query)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val starredGroupNames: StateFlow<Set<String>> = repo.observeStarredGroupNames()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val starredChannelUrls: StateFlow<Set<String>> = repo.observeStarredChannelUrls()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     val starredGroups: StateFlow<List<GroupSummary>> = repo.observeGroups(
         contentType = "ALL",
         onlyStarred = true,
