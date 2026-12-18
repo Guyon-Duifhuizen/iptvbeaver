@@ -72,11 +72,24 @@ object FootballCurator {
 
     fun normalize(raw: String): String {
         val sb = StringBuilder(raw.length)
+        var lastWasSpace = true
         for (ch in raw) {
-            val mapped = unicodeFoldMap[ch] ?: ch.uppercaseChar()
-            sb.append(mapped)
+            if (ch.isWhitespace()) {
+                if (!lastWasSpace) {
+                    sb.append(' ')
+                    lastWasSpace = true
+                }
+            } else {
+                val mapped = unicodeFoldMap[ch] ?: ch.uppercaseChar()
+                sb.append(mapped)
+                lastWasSpace = false
+            }
         }
-        return sb.toString().replace(Regex("\\s+"), " ").trim()
+        val len = sb.length
+        if (len > 0 && sb[len - 1] == ' ') {
+            sb.setLength(len - 1)
+        }
+        return sb.toString()
     }
 
     fun isDividerChannel(channelName: String): Boolean {

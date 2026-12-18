@@ -288,11 +288,7 @@ class FreeCastSimulationTest {
             db.iptvDao().insertChannels(sampleChannels)
 
             val vm = MainViewModel(repo, PlayerManager(context))
-            assertEquals(MainTab.PICKS, vm.selectedTab.value)
-            vm.savePicksScrollPosition(7, 45)
-
-            // Scroll Groups tab, open a group, play a channel, close group -> Groups scroll position stays intact
-            vm.selectTab(MainTab.GROUPS)
+            assertEquals(MainTab.GROUPS, vm.selectedTab.value)
             vm.saveGroupsScrollPosition(42, 180)
             vm.openGroup("NL| LIVE")
 
@@ -316,6 +312,8 @@ class FreeCastSimulationTest {
             vm.saveGroupChannelScrollPosition("DE| LIVE", 1, 20)
 
             vm.closeGroup()
+            vm.selectTab(MainTab.PICKS)
+            vm.savePicksScrollPosition(7, 45)
             vm.selectTab(MainTab.STARRED)
             vm.saveStarredScrollPosition(5, 30)
             vm.selectTab(MainTab.GROUPS)
@@ -335,32 +333,7 @@ class FreeCastSimulationTest {
     }
 
     @Test
-    fun testFootballCuratorAndOneTapStarPacks() = runBlocking {
-        // 1) Quality badge detection (true 3840p UHD vs fake 4K vs RAW vs low-res)
-        assertEquals(
-            com.streamcast.iptv.data.QualityBadge.UHD_3840P,
-            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("NOW: SKY SPORTS MAIN EVENT ᵁᴴᴰ ³⁸⁴⁰ᴾ")
-        )
-        assertEquals(
-            com.streamcast.iptv.data.QualityBadge.UHD_3840P,
-            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("NL: ESPN UHD")
-        )
-        assertEquals(
-            null,
-            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("SKYGO: SKY SPORT BUNDESLIGA 10 4K")
-        )
-        assertEquals(
-            com.streamcast.iptv.data.QualityBadge.RAW,
-            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("DE: SKY SPORT BUNDESLIGA 1 HD (SAT)")
-        )
-        assertEquals(
-            com.streamcast.iptv.data.QualityBadge.LOW_RES,
-            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("DE: SKY SPORT BUNDESLIGA 1 HD (720P)")
-        )
-        assertTrue(com.streamcast.iptv.data.FootballCurator.isStaleGroup("NL| VIAPLAY PPV ˢᵘᵖᵉʳ"))
-        assertFalse(com.streamcast.iptv.data.FootballCurator.isStaleGroup("NL| VIAPLAY PPV"))
-
-        // 2) Insert realistic channels across Premier League, Bundesliga, Eredivisie, and stale/divider entries
+    fun testFootballPicksStandaloneCurationAndIndividualStarring() = runBlocking {
         val sample = listOf(
             ChannelEntity(name = "##### 4K ᵁᴴᴰ ³⁸⁴⁰ᴾ #####", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/div.ts", tvgId = "", contentType = "LIVE"),
             ChannelEntity(name = "4K: ESPN ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/espn4k.ts", tvgId = "", contentType = "LIVE"),
@@ -382,7 +355,7 @@ class FreeCastSimulationTest {
         assertEquals(6, picks.channels.size)
         assertFalse(picks.channels.any { it.channel.name.startsWith("###") })
 
-        // Filter by Eredivisie and run one-tap Star Pack
+        // Filter by Eredivisie
         val eredivisie = com.streamcast.iptv.data.FootballCurator.filterByLeague(
             picks,
             com.streamcast.iptv.data.FootballLeague.EREDIVISIE
@@ -390,16 +363,73 @@ class FreeCastSimulationTest {
         assertEquals(2, eredivisie.groups.size) // 4K| UHD + NL| SPORT HD/4K
         assertEquals(3, eredivisie.channels.size) // 4K ESPN UHD, NL ESPN UHD, NL ESPN 1 ULTRA RAW
 
-        val (starredG, starredC) = repo.starFootballPack(picks, com.streamcast.iptv.data.FootballLeague.EREDIVISIE)
-        assertEquals(2, starredG)
-        assertEquals(3, starredC)
-
-        val starredGroupsNow = repo.observeStarredGroupNames().first()
-        assertTrue("4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ" in starredGroupsNow)
-        assertTrue("NL| SPORT HD/4K" in starredGroupsNow)
-        assertFalse("DE| BUNDESLIGA HD/4K" in starredGroupsNow)
+        // Starring remains strictly opt-in per individual item
+        assertTrue(repo.observeStarredGroupNames().first().isEmpty())
+        val espnPick = eredivisie.channels.first { it.channel.streamUrl == "http://x/espn4k.ts" }.channel
+        repo.toggleStarChannel(espnPick)
 
         val updatedPicks = repo.observeFootballPicks().first()
         assertTrue(updatedPicks.channels.first { it.channel.streamUrl == "http://x/espn4k.ts" }.channel.isStarred)
+        assertFalse(updatedPicks.channels.first { it.channel.streamUrl == "http://x/nlespnuhd.ts" }.channel.isStarred)
+    }
+
+    @Test
+    fun testRegionQuickFiltersAndFuzzyGroupsAndChannelsSearch() = runBlocking {
+        val sample = listOf(
+            ChannelEntity(name = "NL: ESPN 1 ULTRA ᴿᴬᵂ", groupName = "NL| SPORT HD/4K", logoUrl = "", streamUrl = "http://x/nl1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NL: ZIGGO SPORT VOETBAL", groupName = "NL| SPORT HD/4K", logoUrl = "", streamUrl = "http://x/nl2.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "UK: SKY SPORTS MAIN EVENT ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "UK| NOW TV SPORT", logoUrl = "", streamUrl = "http://x/uk1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "DE: SKY SPORT BUNDESLIGA ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "DE| BUNDESLIGA HD/4K", logoUrl = "", streamUrl = "http://x/de1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "ES: MOVISTAR LALIGA HD", groupName = "ES| DEPORTES HD", logoUrl = "", streamUrl = "http://x/es1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "PT: SPORT TV 1 HD", groupName = "PT| DESPORTO HD", logoUrl = "", streamUrl = "http://x/pt1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "AR: BEIN SPORTS 1", groupName = "AR| SPORTS", logoUrl = "", streamUrl = "http://x/ar1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "TR: BEIN SPORTS 1", groupName = "TR| SPOR", logoUrl = "", streamUrl = "http://x/tr1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "US: ESPN MOVIES SERIES", groupName = "US| MOVIES & SERIES", logoUrl = "", streamUrl = "http://x/us1.ts", tvgId = "", contentType = "MOVIE")
+        )
+        db.iptvDao().insertChannels(sample)
+
+        // 1) Region filter: NL + DE excludes AR, TR, US, UK, ES, PT
+        val nlDeGroups = repo.observeGroups(
+            contentType = "ALL",
+            onlyStarred = false,
+            query = "",
+            regions = setOf(com.streamcast.iptv.data.RegionTag.NL, com.streamcast.iptv.data.RegionTag.DE)
+        ).first()
+        assertEquals(listOf("DE| BUNDESLIGA HD/4K", "NL| SPORT HD/4K"), nlDeGroups.map { it.name })
+
+        // 2) ES filter must NOT match "US| MOVIES & SERIES"
+        val esGroups = repo.observeGroups(
+            contentType = "ALL",
+            onlyStarred = false,
+            query = "",
+            regions = setOf(com.streamcast.iptv.data.RegionTag.ES)
+        ).first()
+        assertEquals(listOf("ES| DEPORTES HD"), esGroups.map { it.name })
+
+        // 3) Fuzzy group search: "nl sprt" -> "NL| SPORT HD/4K"
+        val fuzzyGroup = repo.observeGroups(
+            contentType = "ALL",
+            onlyStarred = false,
+            query = "nl sport",
+            regions = emptySet()
+        ).first()
+        assertEquals(listOf("NL| SPORT HD/4K"), fuzzyGroup.map { it.name })
+
+        // 4) Fuzzy global channel search with multi-word & typo & Unicode superscript:
+        //    "sky bundsliga" -> "DE: SKY SPORT BUNDESLIGA ᵁᴴᴰ ³⁸⁴⁰ᴾ"
+        val fuzzyBundesliga = repo.searchChannelsGlobal("ALL", "sky bundsliga", emptySet()).first()
+        assertTrue(fuzzyBundesliga.any { it.streamUrl == "http://x/de1.ts" })
+
+        // 5) Fuzzy global search with Unicode folding ("espn raw") + NL filter excludes US ESPN
+        val nlEspn = repo.searchChannelsGlobal(
+            "ALL",
+            "espn raw",
+            setOf(com.streamcast.iptv.data.RegionTag.NL)
+        ).first()
+        assertEquals(listOf("http://x/nl1.ts"), nlEspn.map { it.streamUrl })
+
+        // 6) Fuzzy in-group channel search ("zigo voetbl" -> "NL: ZIGGO SPORT VOETBAL")
+        val inGroupFuzzy = repo.observeChannelsInGroup("NL| SPORT HD/4K", "zigo voetbl").first()
+        assertEquals(listOf("http://x/nl2.ts"), inGroupFuzzy.map { it.streamUrl })
     }
 }

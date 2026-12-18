@@ -216,12 +216,15 @@ fun VideoPlayerPanel(
                         if (view.player !== exoPlayer) view.player = exoPlayer
                         view.resizeMode = resizeMode
                         view.useController = !isInPipMode
+                        view.keepScreenOn = playbackSnapshot.isPlaying || playbackSnapshot.isBuffering
                         if (isInPipMode) {
                             view.hideController()
                         }
                     },
                     onRelease = { view ->
-                        view.player = null
+                        if (view.player === exoPlayer) {
+                            view.player = null
+                        }
                     }
                 )
 

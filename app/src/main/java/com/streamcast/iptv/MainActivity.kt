@@ -49,6 +49,17 @@ class MainActivity : AppCompatActivity() {
     private var isInPipMode by mutableStateOf(false)
     private var videoSourceRect: Rect? = null
     private var requestedNotificationPermission = false
+    private var isPlaybackServiceActive = false
+    private var lastPipConfig: PipConfig? = null
+
+    private data class PipConfig(
+        val videoWidth: Int,
+        val videoHeight: Int,
+        val sourceRect: Rect?,
+        val isPlaying: Boolean,
+        val autoEnterEnabled: Boolean,
+        val backgroundAudioEnabled: Boolean
+    )
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -67,7 +78,10 @@ class MainActivity : AppCompatActivity() {
                     if (playerManager.playbackState.value.activeChannel != null &&
                         !castController.state.value.isConnected
                     ) {
-                        PlaybackService.startOrUpdate(this@MainActivity)
+                        ensurePlaybackServiceStarted()
+                    }
+                    if (isFullscreen) {
+                        setFullscreenMode(false)
                     }
                     moveTaskToBack(true)
                 }
@@ -82,7 +96,7 @@ class MainActivity : AppCompatActivity() {
             this,
             onBeforeCast = {
                 playerManager.stop()
-                PlaybackService.stop(this)
+                stopPlaybackService()
             }
         )
         castController.initialize()
@@ -108,16 +122,34 @@ class MainActivity : AppCompatActivity() {
                     onVideoBoundsChanged = { rect ->
                         if (videoSourceRect != rect) {
                             videoSourceRect = rect
-                            updatePipParams()
+                            if (playerManager.playbackState.value.activeChannel != null) {
+                                updatePipParams()
+                            }
                         }
                     },
                     onStopPlayback = {
                         setFullscreenMode(false)
+                        videoSourceRect = null
                         playerManager.stopAndClear()
-                        PlaybackService.stop(this)
+                        stopPlaybackService()
+                        updatePipParams()
                     }
                 )
             }
+        }
+    }
+
+    private fun ensurePlaybackServiceStarted() {
+        if (!isPlaybackServiceActive) {
+            isPlaybackServiceActive = true
+            PlaybackService.startOrUpdate(this)
+        }
+    }
+
+    private fun stopPlaybackService() {
+        if (isPlaybackServiceActive) {
+            isPlaybackServiceActive = false
+            PlaybackService.stop(this)
         }
     }
 
@@ -143,21 +175,31 @@ class MainActivity : AppCompatActivity() {
             ) { playback, settings, cast ->
                 Triple(playback, settings, cast)
             }.collect { (playback, settings, cast) ->
-                val localPlaying = playback.activeChannel != null && !cast.isConnected
-                if (localPlaying && playback.playWhenReady) {
-                    maybeRequestNotificationPermission()
-                    // Start the foreground media service while in foreground so closing PiP
-                    // or locking the screen keeps audio playing reliably on Android 12-15.
-                    if (settings.backgroundAudioEnabled &&
-                        lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-                    ) {
-                        PlaybackService.startOrUpdate(this@MainActivity)
-                    }
-                } else if (!localPlaying) {
-                    PlaybackService.stop(this@MainActivity)
+                val hasActiveChannel = playback.activeChannel != null
+                val localPlaying = hasActiveChannel && !cast.isConnected
+
+                // Never leave Activity stuck in landscape fullscreen if playback stopped
+                // (e.g. from background notification Stop button or Cast disconnect).
+                if (!hasActiveChannel && isFullscreen) {
+                    setFullscreenMode(false)
                 }
 
-                updatePipParams()
+                if (localPlaying && settings.backgroundAudioEnabled && playback.playWhenReady) {
+                    maybeRequestNotificationPermission()
+                    // Start foreground media service once while in foreground so closing PiP
+                    // or locking screen keeps audio playing reliably on Android 12-15.
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        ensurePlaybackServiceStarted()
+                    }
+                } else if (!localPlaying || !settings.backgroundAudioEnabled) {
+                    stopPlaybackService()
+                }
+
+                // Avoid redundant setPictureInPictureParams IPC during cold launch when idle;
+                // always update while a channel is active or to clear a previously enabled auto-PiP state.
+                if (hasActiveChannel || lastPipConfig?.autoEnterEnabled == true) {
+                    updatePipParams()
+                }
             }
         }
     }
@@ -196,22 +238,35 @@ class MainActivity : AppCompatActivity() {
     private fun updatePipParams() {
         if (!isPipSupportedOnDevice()) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (isFinishing || isDestroyed) return
 
         val playback = playerManager.playbackState.value
         val settings = viewModel.settings.value
         val autoEnter = isCurrentlyEligibleForAutoPip()
+        val rectCopy = videoSourceRect?.let { Rect(it) }
+
+        val nextConfig = PipConfig(
+            videoWidth = playback.videoWidth,
+            videoHeight = playback.videoHeight,
+            sourceRect = rectCopy,
+            isPlaying = playback.playWhenReady,
+            autoEnterEnabled = autoEnter,
+            backgroundAudioEnabled = settings.backgroundAudioEnabled
+        )
+        if (nextConfig == lastPipConfig) return
 
         try {
             val params = PipHelper.buildPipParams(
                 context = this,
-                videoWidth = playback.videoWidth,
-                videoHeight = playback.videoHeight,
-                sourceRectHint = videoSourceRect,
-                isPlaying = playback.playWhenReady,
-                autoEnterEnabled = autoEnter,
-                backgroundAudioEnabled = settings.backgroundAudioEnabled
+                videoWidth = nextConfig.videoWidth,
+                videoHeight = nextConfig.videoHeight,
+                sourceRectHint = nextConfig.sourceRect,
+                isPlaying = nextConfig.isPlaying,
+                autoEnterEnabled = nextConfig.autoEnterEnabled,
+                backgroundAudioEnabled = nextConfig.backgroundAudioEnabled
             )
             setPictureInPictureParams(params)
+            lastPipConfig = nextConfig
         } catch (_: IllegalStateException) {
             // Activity might be finishing or in a transient window state
         }
@@ -225,7 +280,7 @@ class MainActivity : AppCompatActivity() {
 
         val settings = viewModel.settings.value
         if (settings.backgroundAudioEnabled && playback.playWhenReady) {
-            PlaybackService.startOrUpdate(this)
+            ensurePlaybackServiceStarted()
         }
 
         try {
@@ -264,29 +319,55 @@ class MainActivity : AppCompatActivity() {
 
         if (!isInPictureInPictureMode) {
             if (lifecycle.currentState == Lifecycle.State.CREATED) {
-                // User dismissed/closed the PiP floating window (X or drag-to-close)
+                // User dismissed/closed the PiP floating window (X or drag-to-close).
+                // Reset fullscreen orientation so reopening the app always starts cleanly in normal mode.
+                if (isFullscreen) {
+                    setFullscreenMode(false)
+                }
                 val keepListening = viewModel.settings.value.backgroundAudioEnabled &&
                     playerManager.isActivelyPlayingOrBuffering() &&
                     !castController.state.value.isConnected
                 if (!keepListening) {
                     playerManager.pause()
-                    PlaybackService.stop(this)
+                    stopPlaybackService()
                 }
             } else {
                 // User expanded/enlarged the PiP window back into the app!
-                if (isFullscreen) {
-                    applySystemBars(hidden = true)
+                val hasActive = playerManager.playbackState.value.activeChannel != null
+                if (!hasActive && isFullscreen) {
+                    setFullscreenMode(false)
+                } else {
+                    applySystemBars(hidden = isFullscreen && hasActive)
                 }
                 updatePipParams()
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            isInPipMode = isInPictureInPictureMode
+        }
+        val hasActive = playerManager.playbackState.value.activeChannel != null
+        if (!hasActive && isFullscreen) {
+            setFullscreenMode(false)
+        } else if (!isInPipMode) {
+            applySystemBars(hidden = isFullscreen && hasActive)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (isFullscreen && !isInPipMode) {
-            applySystemBars(hidden = true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            isInPipMode = isInPictureInPictureMode
+        }
+        val hasActive = playerManager.playbackState.value.activeChannel != null
+        if (!hasActive && isFullscreen) {
+            setFullscreenMode(false)
+        } else if (!isInPipMode) {
+            applySystemBars(hidden = isFullscreen && hasActive)
         }
     }
 
@@ -317,6 +398,13 @@ class MainActivity : AppCompatActivity() {
         if (isChangingConfigurations) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) return
 
+        // Reset fullscreen when leaving to background (covers Android 8-11 PiP dismissal
+        // where onPictureInPictureModeChanged(false) fires before onStop) so reopening
+        // never gets stuck in forced landscape.
+        if (isFullscreen) {
+            setFullscreenMode(false)
+        }
+
         val settings = viewModel.settings.value
         val isLocalPlayback = playerManager.playbackState.value.activeChannel != null &&
             !castController.state.value.isConnected
@@ -324,7 +412,7 @@ class MainActivity : AppCompatActivity() {
         if (isLocalPlayback && playerManager.isActivelyPlayingOrBuffering()) {
             if (!settings.backgroundAudioEnabled) {
                 playerManager.pause()
-                PlaybackService.stop(this)
+                stopPlaybackService()
             }
             // When backgroundAudioEnabled is true, PlaybackService continues playing audio
             // seamlessly with notification + lock-screen controls!
@@ -337,8 +425,10 @@ class MainActivity : AppCompatActivity() {
         } catch (_: IllegalArgumentException) {
         }
         castController.release()
-        if (!isChangingConfigurations && !playerManager.isActivelyPlayingOrBuffering()) {
-            PlaybackService.stop(this)
+        val hasChannel = playerManager.playbackState.value.activeChannel != null
+        val keepBg = viewModel.settings.value.backgroundAudioEnabled && hasChannel
+        if (!isChangingConfigurations && !keepBg) {
+            stopPlaybackService()
         }
         super.onDestroy()
     }

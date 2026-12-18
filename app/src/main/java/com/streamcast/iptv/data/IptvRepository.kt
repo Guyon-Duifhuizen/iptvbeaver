@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,18 +33,32 @@ class IptvRepository(
     fun observeGroups(
         contentType: String,
         onlyStarred: Boolean,
-        query: String
+        query: String,
+        regions: Set<RegionTag> = emptySet()
     ): Flow<List<GroupSummary>> = combine(
-        dao.observeRawGroups(contentType, query),
+        dao.observeRawGroups(contentType, ""),
         dao.observeStarredGroupNames()
     ) { rawGroups, starredNames ->
         val starredSet = starredNames.toHashSet()
-        rawGroups.mapNotNull { row ->
+        val trimmedQuery = query.trim()
+        val candidates = rawGroups.mapNotNull { row ->
             val starred = row.name in starredSet
-            if (onlyStarred && !starred) null
-            else GroupSummary(name = row.name, channelCount = row.channelCount, isStarred = starred)
+            if (onlyStarred && !starred) return@mapNotNull null
+            if (!RegionFilter.matchesGroup(row.name, regions)) return@mapNotNull null
+            GroupSummary(name = row.name, channelCount = row.channelCount, isStarred = starred)
         }
-    }
+        if (trimmedQuery.isEmpty()) {
+            candidates
+        } else {
+            candidates.mapNotNull { group ->
+                val score = FuzzyMatcher.score(trimmedQuery, group.name) ?: return@mapNotNull null
+                group to score
+            }.sortedWith(
+                compareByDescending<Pair<GroupSummary, Int>> { it.second }
+                    .thenBy { it.first.name.lowercase() }
+            ).map { it.first }
+        }
+    }.flowOn(Dispatchers.Default)
 
     fun observeStarredGroupNames(): Flow<Set<String>> =
         combine(dao.observeStarredGroupNames()) { arr ->
@@ -57,21 +72,108 @@ class IptvRepository(
 
     fun observeChannelsInGroup(groupName: String, query: String): Flow<List<ChannelItem>> =
         combine(
-            dao.observeRawChannelsInGroup(groupName, query),
+            dao.observeRawChannelsInGroup(groupName, ""),
             dao.observeStarredChannelUrls()
         ) { channels, starredUrls ->
             val starredSet = starredUrls.toHashSet()
-            channels.map { it.copy(isStarred = it.streamUrl in starredSet) }
+            val trimmedQuery = query.trim()
+            val hydrated = channels.map { it.copy(isStarred = it.streamUrl in starredSet) }
+            if (trimmedQuery.isEmpty()) {
+                hydrated
+            } else {
+                hydrated.mapNotNull { ch ->
+                    val score = FuzzyMatcher.score(trimmedQuery, ch.name) ?: return@mapNotNull null
+                    ch to score
+                }.sortedWith(
+                    compareByDescending<Pair<ChannelItem, Int>> { it.second }
+                        .thenBy { it.first.id }
+                ).map { it.first }
+            }
+        }.flowOn(Dispatchers.Default)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun searchChannelsGlobal(
+        contentType: String,
+        query: String,
+        regions: Set<RegionTag> = emptySet()
+    ): Flow<List<ChannelItem>> {
+        val trimmedQuery = query.trim()
+        val primaryAnchors = FuzzyMatcher.buildSqlAnchors(trimmedQuery)
+        if (primaryAnchors.isEmpty()) return flowOf(emptyList())
+        val fallbackAnchors = FuzzyMatcher.buildFallbackSqlAnchors(trimmedQuery)
+
+        val filterByRegion = regions.isNotEmpty()
+        val matchNl = RegionTag.NL in regions
+        val matchUk = RegionTag.UK in regions
+        val matchDe = RegionTag.DE in regions
+        val matchEs = RegionTag.ES in regions
+        val matchPt = RegionTag.PT in regions
+
+        val primaryFlow = dao.searchRawChannelsByAnchors(
+            contentType = contentType,
+            matchAll = true,
+            a1 = primaryAnchors.getOrElse(0) { "" },
+            a2 = primaryAnchors.getOrElse(1) { "" },
+            a3 = primaryAnchors.getOrElse(2) { "" },
+            a4 = primaryAnchors.getOrElse(3) { "" },
+            filterByRegion = filterByRegion,
+            matchNl = matchNl,
+            matchUk = matchUk,
+            matchDe = matchDe,
+            matchEs = matchEs,
+            matchPt = matchPt
+        )
+
+        val combinedCandidatesFlow: Flow<List<ChannelItem>> = primaryFlow.flatMapLatest { primaryRows ->
+            val needFallback = primaryRows.size < 40 && fallbackAnchors.isNotEmpty()
+            if (!needFallback) {
+                flowOf(primaryRows)
+            } else {
+                dao.searchRawChannelsByAnchors(
+                    contentType = contentType,
+                    matchAll = false,
+                    a1 = fallbackAnchors.getOrElse(0) { "" },
+                    a2 = fallbackAnchors.getOrElse(1) { "" },
+                    a3 = fallbackAnchors.getOrElse(2) { "" },
+                    a4 = fallbackAnchors.getOrElse(3) { "" },
+                    filterByRegion = filterByRegion,
+                    matchNl = matchNl,
+                    matchUk = matchUk,
+                    matchDe = matchDe,
+                    matchEs = matchEs,
+                    matchPt = matchPt
+                ).let { fallbackFlow ->
+                    combine(flowOf(primaryRows), fallbackFlow) { p, f ->
+                        val merged = ArrayList<ChannelItem>(p.size + f.size)
+                        val seen = HashSet<String>(p.size + f.size)
+                        for (item in p) {
+                            if (seen.add("${item.id}_${item.streamUrl}")) merged.add(item)
+                        }
+                        for (item in f) {
+                            if (seen.add("${item.id}_${item.streamUrl}")) merged.add(item)
+                        }
+                        merged
+                    }
+                }
+            }
         }
 
-    fun searchChannelsGlobal(contentType: String, query: String): Flow<List<ChannelItem>> =
-        combine(
-            dao.searchRawChannelsGlobal(contentType, query),
+        return combine(
+            combinedCandidatesFlow,
             dao.observeStarredChannelUrls()
-        ) { channels, starredUrls ->
+        ) { candidates, starredUrls ->
             val starredSet = starredUrls.toHashSet()
-            channels.map { it.copy(isStarred = it.streamUrl in starredSet) }
-        }
+            candidates.mapNotNull { ch ->
+                if (!RegionFilter.matchesChannel(ch.name, ch.groupName, regions)) return@mapNotNull null
+                val score = FuzzyMatcher.scoreChannel(trimmedQuery, ch.name, ch.groupName)
+                    ?: return@mapNotNull null
+                ch.copy(isStarred = ch.streamUrl in starredSet) to score
+            }.sortedWith(
+                compareByDescending<Pair<ChannelItem, Int>> { it.second }
+                    .thenBy { it.first.name.lowercase() }
+            ).take(250).map { it.first }
+        }.flowOn(Dispatchers.Default)
+    }
 
     fun observeStarredChannels(query: String): Flow<List<ChannelItem>> =
         dao.observeStarredChannels(query)
@@ -106,27 +208,7 @@ class IptvRepository(
                     )
                 }
             }
-        }
-    }
-
-    suspend fun starFootballPack(snapshot: FootballPicksSnapshot, league: FootballLeague): Pair<Int, Int> {
-        val filtered = FootballCurator.filterByLeague(snapshot, league)
-        val now = System.currentTimeMillis()
-        val groupEntities = filtered.groups.mapIndexed { idx, item ->
-            StarredGroupEntity(groupName = item.group.name, starredAt = now - idx)
-        }
-        val channelEntities = filtered.channels.mapIndexed { idx, item ->
-            StarredChannelEntity(
-                streamUrl = item.channel.streamUrl,
-                name = item.channel.name,
-                groupName = item.channel.groupName,
-                logoUrl = item.channel.logoUrl,
-                starredAt = now - idx
-            )
-        }
-        if (groupEntities.isNotEmpty()) dao.starGroups(groupEntities)
-        if (channelEntities.isNotEmpty()) dao.starChannels(channelEntities)
-        return groupEntities.size to channelEntities.size
+        }.flowOn(Dispatchers.Default)
     }
 
     suspend fun toggleStarChannel(channel: ChannelItem) {
@@ -142,6 +224,10 @@ class IptvRepository(
                 )
             )
         }
+    }
+
+    suspend fun setSelectedRegions(regions: Set<RegionTag>) {
+        preferences.setSelectedRegions(regions)
     }
 
     suspend fun saveSettings(

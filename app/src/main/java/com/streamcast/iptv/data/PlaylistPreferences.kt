@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -62,6 +63,7 @@ data class UserSettings(
     val bufferPreset: BufferPreset = BufferPreset.BALANCED,
     val pipEnabled: Boolean = true,
     val backgroundAudioEnabled: Boolean = true,
+    val selectedRegions: Set<RegionTag> = emptySet(),
     val lastSyncedAt: Long = 0L
 ) {
     companion object {
@@ -78,6 +80,7 @@ class PlaylistPreferences(private val context: Context) {
         val BUFFER_PRESET = stringPreferencesKey("buffer_preset")
         val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
         val BACKGROUND_AUDIO_ENABLED = booleanPreferencesKey("background_audio_enabled")
+        val SELECTED_REGIONS = stringSetPreferencesKey("selected_regions")
         val LAST_SYNCED_AT = longPreferencesKey("last_synced_at")
     }
 
@@ -90,6 +93,7 @@ class PlaylistPreferences(private val context: Context) {
             bufferPreset = BufferPreset.fromKey(prefs[Keys.BUFFER_PRESET]),
             pipEnabled = prefs[Keys.PIP_ENABLED] ?: true,
             backgroundAudioEnabled = prefs[Keys.BACKGROUND_AUDIO_ENABLED] ?: true,
+            selectedRegions = RegionTag.parseCodes(prefs[Keys.SELECTED_REGIONS] ?: emptySet()),
             lastSyncedAt = prefs[Keys.LAST_SYNCED_AT] ?: 0L
         )
     }
@@ -122,6 +126,10 @@ class PlaylistPreferences(private val context: Context) {
 
     suspend fun setBackgroundAudioEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.BACKGROUND_AUDIO_ENABLED] = enabled }
+    }
+
+    suspend fun setSelectedRegions(regions: Set<RegionTag>) {
+        context.dataStore.edit { it[Keys.SELECTED_REGIONS] = regions.map { r -> r.code }.toSet() }
     }
 
     suspend fun setLastSyncedAt(timestamp: Long) {

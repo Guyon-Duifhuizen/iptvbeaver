@@ -11,6 +11,7 @@ import com.streamcast.iptv.data.FootballLeague
 import com.streamcast.iptv.data.FootballPicksSnapshot
 import com.streamcast.iptv.data.GroupSummary
 import com.streamcast.iptv.data.IptvRepository
+import com.streamcast.iptv.data.RegionTag
 import com.streamcast.iptv.data.UserSettings
 import com.streamcast.iptv.player.PlayerManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,13 +20,15 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-enum class MainTab { PICKS, STARRED, GROUPS, SEARCH }
+enum class MainTab { GROUPS, STARRED, PICKS, SEARCH }
 
 data class SyncState(
     val isSyncing: Boolean = false,
@@ -45,6 +48,18 @@ data class GroupChannelsState(
     val channels: List<ChannelItem> = emptyList()
 )
 
+data class FootballPicksUiState(
+    val isLoading: Boolean = true,
+    val snapshot: FootballPicksSnapshot = FootballPicksSnapshot()
+)
+
+private data class GroupFilterArgs(
+    val type: String,
+    val onlyStarred: Boolean,
+    val query: String,
+    val regions: Set<RegionTag>
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(
     private val repo: IptvRepository,
@@ -57,29 +72,29 @@ class MainViewModel(
         UserSettings()
     )
 
-    val totalChannels: StateFlow<Int> = repo.totalChannelCount.stateIn(
+    val selectedRegions: StateFlow<Set<RegionTag>> = settings
+        .map { it.selectedRegions }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    // Null until Room emits the first count so cold launch never flashes WelcomeSetupView
+    val totalChannels: StateFlow<Int?> = repo.totalChannelCount.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
-        0
+        null
     )
 
-    private val _selectedTab = MutableStateFlow(MainTab.PICKS)
+    private val _selectedTab = MutableStateFlow(MainTab.GROUPS)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
 
     private val _selectedLeague = MutableStateFlow(FootballLeague.ALL)
     val selectedLeague: StateFlow<FootballLeague> = _selectedLeague.asStateFlow()
-
-    private val _packActionMessage = MutableStateFlow<String?>(null)
-    val packActionMessage: StateFlow<String?> = _packActionMessage.asStateFlow()
 
     private val _contentTypeFilter = MutableStateFlow("ALL") // ALL, LIVE, MOVIE, SERIES
     val contentTypeFilter: StateFlow<String> = _contentTypeFilter.asStateFlow()
 
     private val _onlyStarredGroups = MutableStateFlow(false)
     val onlyStarredGroups: StateFlow<Boolean> = _onlyStarredGroups.asStateFlow()
-
-    private val _onlyRecommendedGroups = MutableStateFlow(false)
-    val onlyRecommendedGroups: StateFlow<Boolean> = _onlyRecommendedGroups.asStateFlow()
 
     private val _groupQuery = MutableStateFlow("")
     val groupQuery: StateFlow<String> = _groupQuery.asStateFlow()
@@ -114,33 +129,26 @@ class MainViewModel(
     private val _syncState = MutableStateFlow(SyncState())
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
-    val footballPicks: StateFlow<FootballPicksSnapshot> = repo.observeFootballPicks()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FootballPicksSnapshot())
-
-    val filteredFootballPicks: StateFlow<FootballPicksSnapshot> = combine(
-        footballPicks,
+    // Lazily subscribed only when the Football tab is opened so cold start stays instant
+    val filteredFootballPicksState: StateFlow<FootballPicksUiState> = combine(
+        repo.observeFootballPicks(),
         _selectedLeague
     ) { snapshot, league ->
-        FootballCurator.filterByLeague(snapshot, league)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FootballPicksSnapshot())
+        FootballPicksUiState(
+            isLoading = false,
+            snapshot = FootballCurator.filterByLeague(snapshot, league)
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(60_000), FootballPicksUiState())
 
     val groups: StateFlow<List<GroupSummary>> = combine(
         _contentTypeFilter,
         _onlyStarredGroups,
-        _onlyRecommendedGroups,
-        _groupQuery
-    ) { type, onlyStarred, onlyRecommended, query ->
-        listOf(type, onlyStarred, onlyRecommended, query.trim())
+        _groupQuery,
+        selectedRegions
+    ) { type, onlyStarred, query, regions ->
+        GroupFilterArgs(type, onlyStarred, query.trim(), regions)
     }.flatMapLatest { args ->
-        val type = args[0] as String
-        val onlyStarred = args[1] as Boolean
-        val onlyRecommended = args[2] as Boolean
-        val query = args[3] as String
-        combine(repo.observeGroups(type, onlyStarred, query)) { arr ->
-            val list = arr[0]
-            if (!onlyRecommended) list
-            else FootballCurator.curateGroups(list).map { it.group }
-        }
+        repo.observeGroups(args.type, args.onlyStarred, args.query, args.regions)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val starredGroupNames: StateFlow<Set<String>> = repo.observeStarredGroupNames()
@@ -216,14 +224,28 @@ class MainViewModel(
             ScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
     }
 
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    val globalSearchGroups: StateFlow<List<GroupSummary>> = combine(
+        _contentTypeFilter,
+        _globalSearchQuery.debounce(150),
+        selectedRegions
+    ) { type, query, regions ->
+        Triple(type, query.trim(), regions)
+    }.flatMapLatest { (type, query, regions) ->
+        if (com.streamcast.iptv.data.FuzzyMatcher.normalizeForSearch(query).length < 2) flowOf(emptyList())
+        else repo.observeGroups(type, onlyStarred = false, query = query, regions = regions)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
     val globalSearchResults: StateFlow<List<ChannelItem>> = combine(
         _contentTypeFilter,
-        _globalSearchQuery
-    ) { type, query ->
-        type to query.trim()
-    }.flatMapLatest { (type, query) ->
-        if (query.length < 2) flowOf(emptyList())
-        else repo.searchChannelsGlobal(type, query)
+        _globalSearchQuery.debounce(150),
+        selectedRegions
+    ) { type, query, regions ->
+        Triple(type, query.trim(), regions)
+    }.flatMapLatest { (type, query, regions) ->
+        if (com.streamcast.iptv.data.FuzzyMatcher.normalizeForSearch(query).length < 2) flowOf(emptyList())
+        else repo.searchChannelsGlobal(type, query, regions)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun selectTab(tab: MainTab) {
@@ -232,23 +254,20 @@ class MainViewModel(
 
     fun selectLeague(league: FootballLeague) {
         _selectedLeague.value = league
-        _packActionMessage.value = null
     }
 
-    fun starFootballPack(league: FootballLeague) {
+    fun toggleRegion(region: RegionTag) {
         viewModelScope.launch {
-            val snapshot = footballPicks.value
-            val (groupsCount, channelsCount) = repo.starFootballPack(snapshot, league)
-            _packActionMessage.value = if (groupsCount == 0 && channelsCount == 0) {
-                "No matching ${league.label} channels found in this playlist"
-            } else {
-                "Starred $groupsCount groups & $channelsCount UHD channels (${league.label})"
-            }
+            val current = selectedRegions.value
+            val updated = if (region in current) current - region else current + region
+            repo.setSelectedRegions(updated)
         }
     }
 
-    fun clearPackActionMessage() {
-        _packActionMessage.value = null
+    fun clearRegions() {
+        viewModelScope.launch {
+            repo.setSelectedRegions(emptySet())
+        }
     }
 
     fun setContentTypeFilter(type: String) {
@@ -257,10 +276,6 @@ class MainViewModel(
 
     fun toggleOnlyStarredGroups() {
         _onlyStarredGroups.value = !_onlyStarredGroups.value
-    }
-
-    fun toggleOnlyRecommendedGroups() {
-        _onlyRecommendedGroups.value = !_onlyRecommendedGroups.value
     }
 
     fun setGroupQuery(query: String) {
