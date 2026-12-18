@@ -2,6 +2,8 @@ package com.streamcast.iptv.cast
 
 import android.content.Context
 import android.net.Uri
+import com.google.android.gms.cast.HlsSegmentFormat
+import com.google.android.gms.cast.HlsVideoSegmentFormat
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
@@ -21,7 +23,10 @@ data class CastUiState(
     val statusMessage: String? = null
 )
 
-class CastController(context: Context) {
+class CastController(
+    context: Context,
+    private val onBeforeCast: () -> Unit = {}
+) {
     private val appContext = context.applicationContext
     private val proxy = LocalCastProxy(UserSettings.DEFAULT_USER_AGENT)
 
@@ -39,6 +44,7 @@ class CastController(context: Context) {
         }
 
         override fun onSessionStarted(session: CastSession, sessionId: String) {
+            onBeforeCast()
             val name = session.castDevice?.friendlyName ?: "TV"
             _state.value = CastUiState(isConnected = true, deviceName = name, statusMessage = "Connected to $name")
             lastChannel?.let { castChannel(it, lastSettings, lastStreamUrlOverride) }
@@ -58,6 +64,7 @@ class CastController(context: Context) {
         override fun onSessionResuming(session: CastSession, sessionId: String) {}
 
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            onBeforeCast()
             val name = session.castDevice?.friendlyName ?: "TV"
             _state.value = CastUiState(isConnected = true, deviceName = name)
             lastChannel?.let { castChannel(it, lastSettings, lastStreamUrlOverride) }
@@ -103,6 +110,25 @@ class CastController(context: Context) {
         lastSettings = settings
     }
 
+    /**
+     * Resolves the exact target URL and MIME type that will be cast, honoring an explicit
+     * manual TS/HLS override when provided.
+     */
+    fun resolveCastTarget(
+        channel: ChannelItem,
+        settings: UserSettings,
+        streamUrlOverride: String? = null
+    ): StreamUrlHelper.CastStreamTarget {
+        val effectiveUrl = streamUrlOverride ?: channel.streamUrl
+        // If the user explicitly toggled TS/HLS manually, don't force preferHlsForCast back over it
+        val effectivePreferHls = if (streamUrlOverride != null) false else settings.preferHlsForCast
+        return StreamUrlHelper.prepareForCast(
+            originalUrl = effectiveUrl,
+            contentType = channel.contentType,
+            preferHls = effectivePreferHls
+        )
+    }
+
     fun castChannel(
         channel: ChannelItem,
         settings: UserSettings,
@@ -114,16 +140,14 @@ class CastController(context: Context) {
         val session = castContext?.sessionManager?.currentCastSession ?: return false
         if (!session.isConnected) return false
 
-        val effectiveUrl = streamUrlOverride ?: channel.streamUrl
-        val target = StreamUrlHelper.prepareForCast(
-            originalUrl = effectiveUrl,
-            contentType = channel.contentType,
-            preferHls = settings.preferHlsForCast
-        )
+        // Ensure phone ExoPlayer closes its upstream IPTV connection BEFORE the TV connects
+        onBeforeCast()
+
+        val target = resolveCastTarget(channel, settings, streamUrlOverride)
+        val isHls = target.mimeType.contains("mpegurl", ignoreCase = true)
 
         proxy.updateUserAgent(settings.userAgent)
         val castUrl = if (settings.useLocalCastProxy) {
-            val isHls = target.mimeType.contains("mpegurl", ignoreCase = true)
             proxy.buildProxyUrl(target.url, isHls) ?: target.url
         } else {
             target.url
@@ -137,14 +161,21 @@ class CastController(context: Context) {
             }
         }
 
-        val mediaInfo = MediaInfo.Builder(castUrl)
+        val mediaInfoBuilder = MediaInfo.Builder(castUrl)
             .setStreamType(if (target.isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED)
             .setContentType(target.mimeType)
             .setMetadata(metadata)
-            .build()
+
+        if (isHls) {
+            // Explicitly declare MPEG-TS HLS segment format so Chromecast/Shaka initializes
+            // the proper TS demuxer pipeline immediately for live UHD/HD IPTV streams.
+            mediaInfoBuilder
+                .setHlsSegmentFormat(HlsSegmentFormat.TS)
+                .setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
+        }
 
         val loadRequest = MediaLoadRequestData.Builder()
-            .setMediaInfo(mediaInfo)
+            .setMediaInfo(mediaInfoBuilder.build())
             .setAutoplay(true)
             .build()
 

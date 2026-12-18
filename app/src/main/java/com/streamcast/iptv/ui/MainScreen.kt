@@ -110,7 +110,7 @@ fun MainScreen(
             isFullscreen -> onSetFullscreen(false)
             selectedGroup != null -> viewModel.closeGroup()
             activeChannel != null -> {
-                playerManager.pause()
+                playerManager.stop()
                 viewModel.closePlayer()
             }
         }
@@ -123,12 +123,27 @@ fun MainScreen(
         }
     }
 
+    val toggleFormatAction: (ChannelItem) -> Unit = { ch ->
+        val newUrl = viewModel.toggleActiveStreamFormat(
+            isCasting = castState.isConnected,
+            preferHlsForCast = settings.preferHlsForCast
+        )
+        if (castState.isConnected && newUrl != null) {
+            castController.castChannel(ch, settings, newUrl)
+        }
+    }
+
     // Fullscreen video mode
     if (isFullscreen && activeChannel != null) {
         val ch = activeChannel!!.let { it.copy(isStarred = it.streamUrl in starredChannelUrls) }
+        val effectiveUrl = if (castState.isConnected) {
+            castController.resolveCastTarget(ch, settings, activeStreamUrlOverride).url
+        } else {
+            activeStreamUrlOverride ?: ch.streamUrl
+        }
         VideoPlayerPanel(
             channel = ch,
-            streamUrl = activeStreamUrlOverride ?: ch.streamUrl,
+            streamUrl = effectiveUrl,
             userAgent = settings.userAgent,
             bufferPreset = settings.bufferPreset,
             playerManager = playerManager,
@@ -136,13 +151,13 @@ fun MainScreen(
             isFullscreen = true,
             onToggleFullscreen = { onSetFullscreen(false) },
             onToggleStarChannel = { viewModel.toggleStarChannel(ch) },
-            onToggleFormat = { viewModel.toggleActiveStreamFormat() },
+            onToggleFormat = { toggleFormatAction(ch) },
             onCastTogglePlayPause = { castController.togglePlayPause() },
             onCastDisconnect = { castController.stopCasting() },
             onRecast = { castController.castChannel(ch, settings, activeStreamUrlOverride) },
             onClose = {
                 onSetFullscreen(false)
-                playerManager.pause()
+                playerManager.stop()
                 viewModel.closePlayer()
             }
         )
@@ -293,9 +308,14 @@ fun MainScreen(
             // Inline Player at top when a channel is active
             if (activeChannel != null) {
                 val ch = activeChannel!!.let { it.copy(isStarred = it.streamUrl in starredChannelUrls) }
+                val effectiveUrl = if (castState.isConnected) {
+                    castController.resolveCastTarget(ch, settings, activeStreamUrlOverride).url
+                } else {
+                    activeStreamUrlOverride ?: ch.streamUrl
+                }
                 VideoPlayerPanel(
                     channel = ch,
-                    streamUrl = activeStreamUrlOverride ?: ch.streamUrl,
+                    streamUrl = effectiveUrl,
                     userAgent = settings.userAgent,
                     bufferPreset = settings.bufferPreset,
                     playerManager = playerManager,
@@ -303,12 +323,12 @@ fun MainScreen(
                     isFullscreen = false,
                     onToggleFullscreen = { onSetFullscreen(true) },
                     onToggleStarChannel = { viewModel.toggleStarChannel(ch) },
-                    onToggleFormat = { viewModel.toggleActiveStreamFormat() },
+                    onToggleFormat = { toggleFormatAction(ch) },
                     onCastTogglePlayPause = { castController.togglePlayPause() },
                     onCastDisconnect = { castController.stopCasting() },
                     onRecast = { castController.castChannel(ch, settings, activeStreamUrlOverride) },
                     onClose = {
-                        playerManager.pause()
+                        playerManager.stop()
                         viewModel.closePlayer()
                     }
                 )

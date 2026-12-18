@@ -1,5 +1,6 @@
 package com.streamcast.iptv.cast
 
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,15 +19,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lightweight local HTTP proxy running on the phone's Wi-Fi IP while casting.
- * Solves two common Chromecast + IPTV failures:
+ * Solves common Chromecast + IPTV failures:
  *  1) Injects Access-Control-Allow-Origin: * headers (Chromecast requires CORS for HLS)
  *  2) Sends the configured User-Agent so IPTV servers don't reject Chromecast's default UA
  *  3) Rewrites relative & absolute URLs inside .m3u8 playlists to keep segments flowing through the proxy
+ *  4) Reuses HTTP/1.1 keep-alive connections for bounded HLS playlists & segments to reduce 4K TCP churn
  */
 class LocalCastProxy(
     private var userAgent: String
 ) {
     private val client = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -37,6 +40,12 @@ class LocalCastProxy(
     private var serverSocket: ServerSocket? = null
     private val executor = Executors.newCachedThreadPool()
     private var localPort: Int = 0
+
+    @Volatile
+    private var cachedWifiIp: String? = null
+
+    @Volatile
+    private var cachedWifiIpAtMs: Long = 0L
 
     fun updateUserAgent(ua: String) {
         userAgent = ua
@@ -58,6 +67,8 @@ class LocalCastProxy(
 
     fun stop() {
         running.set(false)
+        cachedWifiIp = null
+        cachedWifiIpAtMs = 0L
         try {
             serverSocket?.close()
         } catch (_: Exception) {
@@ -95,47 +106,75 @@ class LocalCastProxy(
                 s.tcpNoDelay = true
                 s.sendBufferSize = 256 * 1024
                 val reader = BufferedReader(InputStreamReader(s.getInputStream()))
-                val requestLine = reader.readLine() ?: return
-                val parts = requestLine.split(" ")
-                if (parts.size < 2) return
-
-                val method = parts[0].uppercase()
-                val rawPath = parts[1]
-
-                var rangeHeader: String? = null
-                while (true) {
-                    val headerLine = reader.readLine() ?: break
-                    if (headerLine.isEmpty()) break
-                    if (headerLine.startsWith("Range:", ignoreCase = true)) {
-                        rangeHeader = headerLine.substringAfter(":").trim()
-                    }
-                }
-
                 val out = s.getOutputStream()
 
-                if (method == "OPTIONS") {
-                    writeCorsPreflight(out)
-                    return
-                }
+                while (running.get() && !s.isClosed) {
+                    val requestLine = reader.readLine() ?: return
+                    if (requestLine.isBlank()) continue
+                    val parts = requestLine.split(" ")
+                    if (parts.size < 2) return
 
-                val query = rawPath.substringAfter("?", "")
-                val encodedUrl = query.split("&")
-                    .firstOrNull { it.startsWith("u=") }
-                    ?.substringAfter("u=")
-                    ?: run {
-                        writeSimpleError(out, 400, "Missing target URL")
-                        return
+                    val method = parts[0].uppercase()
+                    val rawPath = parts[1]
+                    val httpVersion = parts.getOrNull(2)?.uppercase() ?: "HTTP/1.1"
+
+                    var rangeHeader: String? = null
+                    var clientWantsClose = httpVersion == "HTTP/1.0"
+                    while (true) {
+                        val headerLine = reader.readLine() ?: break
+                        if (headerLine.isEmpty()) break
+                        if (headerLine.startsWith("Range:", ignoreCase = true)) {
+                            rangeHeader = headerLine.substringAfter(":").trim()
+                        } else if (headerLine.startsWith("Connection:", ignoreCase = true)) {
+                            val connVal = headerLine.substringAfter(":").trim().lowercase()
+                            if (connVal.contains("close")) clientWantsClose = true
+                            if (connVal.contains("keep-alive")) clientWantsClose = false
+                        }
                     }
 
-                val targetUrl = URLDecoder.decode(encodedUrl, "UTF-8")
-                proxyRequest(targetUrl, rangeHeader, isHead = (method == "HEAD"), out = out)
+                    val allowKeepAlive = !clientWantsClose
+
+                    if (method == "OPTIONS") {
+                        writeCorsPreflight(out, keepAlive = allowKeepAlive)
+                        if (!allowKeepAlive) return
+                        continue
+                    }
+
+                    val query = rawPath.substringAfter("?", "")
+                    val encodedUrl = query.split("&")
+                        .firstOrNull { it.startsWith("u=") }
+                        ?.substringAfter("u=")
+                        ?: run {
+                            writeSimpleError(out, 400, "Missing target URL", keepAlive = false)
+                            return
+                        }
+
+                    val targetUrl = URLDecoder.decode(encodedUrl, "UTF-8")
+                    val keptAlive = proxyRequest(
+                        targetUrl = targetUrl,
+                        rangeHeader = rangeHeader,
+                        isHead = (method == "HEAD"),
+                        allowKeepAlive = allowKeepAlive,
+                        out = out
+                    )
+                    if (!keptAlive) return
+                }
             } catch (_: Exception) {
                 // Client disconnected or network interrupted
             }
         }
     }
 
-    private fun proxyRequest(targetUrl: String, rangeHeader: String?, isHead: Boolean, out: OutputStream) {
+    /**
+     * Streams the upstream response to [out] and returns true if the socket stays open for HTTP/1.1 keep-alive.
+     */
+    private fun proxyRequest(
+        targetUrl: String,
+        rangeHeader: String?,
+        isHead: Boolean,
+        allowKeepAlive: Boolean,
+        out: OutputStream
+    ): Boolean {
         val reqBuilder = Request.Builder()
             .url(targetUrl)
             .header("User-Agent", userAgent)
@@ -151,8 +190,8 @@ class LocalCastProxy(
             val body = resp.body
 
             if (!resp.isSuccessful || body == null) {
-                writeSimpleError(out, resp.code, resp.message.ifEmpty { "Upstream error" })
-                return
+                writeSimpleError(out, resp.code, resp.message.ifEmpty { "Upstream error" }, keepAlive = false)
+                return false
             }
 
             val isPlaylist = contentType.contains("mpegurl", ignoreCase = true) ||
@@ -162,6 +201,7 @@ class LocalCastProxy(
                 val text = body.string()
                 val rewritten = rewriteM3u8(text, finalUrl)
                 val bytes = rewritten.toByteArray(Charsets.UTF_8)
+                val connHeader = if (allowKeepAlive) "keep-alive" else "close"
                 val headers = buildString {
                     append("HTTP/1.1 200 OK\r\n")
                     append("Content-Type: application/x-mpegurl\r\n")
@@ -170,17 +210,22 @@ class LocalCastProxy(
                     append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
                     append("Access-Control-Allow-Headers: *\r\n")
                     append("Cache-Control: no-cache\r\n")
-                    append("Connection: close\r\n\r\n")
+                    append("Connection: $connHeader\r\n\r\n")
                 }
                 out.write(headers.toByteArray(Charsets.UTF_8))
                 if (!isHead) {
                     out.write(bytes)
                 }
                 out.flush()
+                return allowKeepAlive
             } else {
                 val statusLine = if (resp.code == 206) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
                 val contentLength = resp.header("Content-Length")
                 val contentRange = resp.header("Content-Range")
+                // Keep-alive is only safe when Content-Length is known (bounded HLS .ts segments / VOD);
+                // unbounded live MPEG-TS streams terminate on socket close.
+                val canKeepAlive = allowKeepAlive && contentLength != null
+                val connHeader = if (canKeepAlive) "keep-alive" else "close"
                 val headers = buildString {
                     append("$statusLine\r\n")
                     append("Content-Type: $contentType\r\n")
@@ -190,7 +235,7 @@ class LocalCastProxy(
                     append("Access-Control-Allow-Origin: *\r\n")
                     append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
                     append("Access-Control-Allow-Headers: *\r\n")
-                    append("Connection: close\r\n\r\n")
+                    append("Connection: $connHeader\r\n\r\n")
                 }
                 out.write(headers.toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -205,6 +250,7 @@ class LocalCastProxy(
                     }
                     out.flush()
                 }
+                return canKeepAlive
             }
         }
     }
@@ -244,21 +290,24 @@ class LocalCastProxy(
         }
     }
 
-    private fun writeCorsPreflight(out: OutputStream) {
+    private fun writeCorsPreflight(out: OutputStream, keepAlive: Boolean) {
+        val connHeader = if (keepAlive) "keep-alive" else "close"
         val resp = "HTTP/1.1 204 No Content\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
             "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
             "Access-Control-Allow-Headers: *\r\n" +
-            "Connection: close\r\n\r\n"
+            "Content-Length: 0\r\n" +
+            "Connection: $connHeader\r\n\r\n"
         out.write(resp.toByteArray(Charsets.UTF_8))
         out.flush()
     }
 
-    private fun writeSimpleError(out: OutputStream, code: Int, message: String) {
+    private fun writeSimpleError(out: OutputStream, code: Int, message: String, keepAlive: Boolean) {
+        val connHeader = if (keepAlive) "keep-alive" else "close"
         val resp = "HTTP/1.1 $code $message\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
             "Content-Length: 0\r\n" +
-            "Connection: close\r\n\r\n"
+            "Connection: $connHeader\r\n\r\n"
         out.write(resp.toByteArray(Charsets.UTF_8))
         out.flush()
     }
@@ -275,9 +324,15 @@ class LocalCastProxy(
     }
 
     private fun getLocalWifiIpv4(): String? {
-        return try {
+        val now = System.currentTimeMillis()
+        val cached = cachedWifiIp
+        if (cached != null && now - cachedWifiIpAtMs < 5_000L) {
+            return cached
+        }
+        val resolved = try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
             var fallback: String? = null
+            var preferred: String? = null
             for (ni in interfaces) {
                 if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
                 for (addr in ni.inetAddresses) {
@@ -286,15 +341,22 @@ class LocalCastProxy(
                         if (ni.name.startsWith("wlan", ignoreCase = true) ||
                             ni.name.startsWith("eth", ignoreCase = true)
                         ) {
-                            return ip
+                            preferred = ip
+                            break
                         }
                         if (fallback == null) fallback = ip
                     }
                 }
+                if (preferred != null) break
             }
-            fallback
+            preferred ?: fallback
         } catch (_: Exception) {
             null
         }
+        if (resolved != null) {
+            cachedWifiIp = resolved
+            cachedWifiIpAtMs = now
+        }
+        return resolved
     }
 }

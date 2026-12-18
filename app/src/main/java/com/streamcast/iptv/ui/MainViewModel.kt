@@ -162,9 +162,23 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
         _activeStreamUrlOverride.value = null
     }
 
-    fun toggleActiveStreamFormat() {
-        val currentUrl = _activeStreamUrlOverride.value ?: _activeChannel.value?.streamUrl ?: return
-        _activeStreamUrlOverride.value = StreamUrlHelper.toggleTsHls(currentUrl)
+    fun toggleActiveStreamFormat(
+        isCasting: Boolean = false,
+        preferHlsForCast: Boolean = true
+    ): String? {
+        val channel = _activeChannel.value ?: return null
+        val currentEffectiveUrl = _activeStreamUrlOverride.value ?: if (isCasting) {
+            StreamUrlHelper.prepareForCast(
+                originalUrl = channel.streamUrl,
+                contentType = channel.contentType,
+                preferHls = preferHlsForCast
+            ).url
+        } else {
+            channel.streamUrl
+        }
+        val toggled = StreamUrlHelper.toggleTsHls(currentEffectiveUrl)
+        _activeStreamUrlOverride.value = toggled
+        return toggled
     }
 
     fun toggleStarGroup(groupName: String) {

@@ -1,6 +1,7 @@
 package com.streamcast.iptv.player
 
 import android.content.Context
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
@@ -56,10 +57,15 @@ class PlayerManager(private val context: Context) {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        // Async hardware MediaCodec queueing + decoder fallback for smoother 4K 60fps playback
+        // Hardware MediaCodec decoder fallback; only force async queueing on Android 12+ (API 31+)
+        // where platform async MediaCodec is stable and avoids A/V sync quirks on older decoders.
         val renderersFactory = DefaultRenderersFactory(context.applicationContext)
             .setEnableDecoderFallback(true)
-            .forceEnableMediaCodecAsynchronousQueueing()
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    forceEnableMediaCodecAsynchronousQueueing()
+                }
+            }
 
         val player = ExoPlayer.Builder(context.applicationContext, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
@@ -85,6 +91,19 @@ class PlayerManager(private val context: Context) {
 
     fun pause() {
         exoPlayer?.playWhenReady = false
+    }
+
+    /**
+     * Fully stops playback, clears media items, and closes the upstream IPTV HTTP connection.
+     * Essential before casting (many IPTV accounts enforce a strict 1-connection limit) and
+     * prevents background UHD buffering while the TV is streaming.
+     */
+    fun stop() {
+        exoPlayer?.apply {
+            playWhenReady = false
+            stop()
+            clearMediaItems()
+        }
     }
 
     fun release() {

@@ -217,7 +217,7 @@ fun SettingsDialog(
                 )
 
                 Text(
-                    text = "FreeCast IPTV v1.4.0 • Ad-free",
+                    text = "FreeCast IPTV v1.4.1 • Ad-free",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

@@ -31,7 +31,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         playerManager = PlayerManager(this)
-        castController = CastController(this)
+        castController = CastController(this, onBeforeCast = { playerManager.stop() })
         castController.initialize()
 
         setContent {

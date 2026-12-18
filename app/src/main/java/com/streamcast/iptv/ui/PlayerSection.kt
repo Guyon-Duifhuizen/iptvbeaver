@@ -115,7 +115,7 @@ fun VideoPlayerPanel(
 
     LaunchedEffect(streamUrl, userAgent, bufferPreset, castState.isConnected, retryNonce) {
         if (castState.isConnected) {
-            playerManager.pause()
+            playerManager.stop()
             isBuffering = false
             errorMessage = null
         } else {
@@ -124,6 +124,10 @@ fun VideoPlayerPanel(
             playerManager.playUrl(streamUrl, userAgent, bufferPreset)
         }
     }
+
+    val formatTag = if (streamUrl.lowercase().contains(".m3u8") ||
+        streamUrl.lowercase().contains("output=m3u8")
+    ) "HLS" else "TS"
 
     val containerModifier = if (isFullscreen) {
         modifier.fillMaxSize().background(Color.Black)
@@ -163,7 +167,7 @@ fun VideoPlayerPanel(
                         color = TextPrimary
                     )
                     Text(
-                        text = channel.name,
+                        text = "${channel.name}  •  $formatTag",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         maxLines = 1,
@@ -275,9 +279,6 @@ fun VideoPlayerPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val formatTag = if (streamUrl.lowercase().contains(".m3u8") ||
-                        streamUrl.lowercase().contains("output=m3u8")
-                    ) "HLS" else "TS"
                     Text(
                         text = "${channel.groupName}  •  $formatTag",
                         style = MaterialTheme.typography.bodySmall,

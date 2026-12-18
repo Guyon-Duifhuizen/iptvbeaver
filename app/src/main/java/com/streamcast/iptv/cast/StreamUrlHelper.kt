@@ -54,13 +54,16 @@ object StreamUrlHelper {
      * Toggles a stream URL between .ts and .m3u8 if the user wants to switch format manually.
      */
     fun toggleTsHls(url: String): String {
-        val lower = url.lowercase()
+        val trimmed = url.trim()
+        val lower = trimmed.lowercase()
         return when {
-            lower.endsWith(".ts") -> url.dropLast(3) + ".m3u8"
-            lower.endsWith(".m3u8") -> url.dropLast(5) + ".ts"
-            lower.contains("output=ts") -> url.replace("output=ts", "output=m3u8", ignoreCase = true)
-            lower.contains("output=m3u8") -> url.replace("output=m3u8", "output=ts", ignoreCase = true)
-            else -> url
+            lower.endsWith(".ts") -> trimmed.dropLast(3) + ".m3u8"
+            lower.endsWith(".m3u8") -> trimmed.dropLast(5) + ".ts"
+            lower.contains(".ts?") -> trimmed.replace(".ts?", ".m3u8?", ignoreCase = true)
+            lower.contains(".m3u8?") -> trimmed.replace(".m3u8?", ".ts?", ignoreCase = true)
+            lower.contains("output=ts") -> trimmed.replace("output=ts", "output=m3u8", ignoreCase = true)
+            lower.contains("output=m3u8") -> trimmed.replace("output=m3u8", "output=ts", ignoreCase = true)
+            else -> trimmed
         }
     }
 }
