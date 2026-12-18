@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -26,6 +27,17 @@ data class SyncState(
     val loadedCount: Int = 0,
     val error: String? = null,
     val successMessage: String? = null
+)
+
+data class ScrollPosition(
+    val index: Int = 0,
+    val offset: Int = 0
+)
+
+data class GroupChannelsState(
+    val groupName: String? = null,
+    val query: String = "",
+    val channels: List<ChannelItem> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -98,15 +110,57 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
     val starredChannels: StateFlow<List<ChannelItem>> = repo.observeStarredChannels("")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val channelsInSelectedGroup: StateFlow<List<ChannelItem>> = combine(
+    val channelsInSelectedGroupState: StateFlow<GroupChannelsState> = combine(
         _selectedGroup,
         _channelInGroupQuery
     ) { group, query ->
         group to query.trim()
     }.flatMapLatest { (group, query) ->
-        if (group == null) flowOf(emptyList())
-        else repo.observeChannelsInGroup(group, query)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        if (group == null) {
+            flowOf(GroupChannelsState())
+        } else {
+            repo.observeChannelsInGroup(group, query).map { channels ->
+                GroupChannelsState(
+                    groupName = group,
+                    query = query,
+                    channels = channels
+                )
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GroupChannelsState())
+
+    val channelsInSelectedGroup: StateFlow<List<ChannelItem>> = channelsInSelectedGroupState
+        .map { it.channels }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    var groupsScrollPosition: ScrollPosition = ScrollPosition()
+        private set
+    var starredScrollPosition: ScrollPosition = ScrollPosition()
+        private set
+    var searchScrollPosition: ScrollPosition = ScrollPosition()
+        private set
+    private val groupChannelScrollPositions = mutableMapOf<String, ScrollPosition>()
+
+    fun saveGroupsScrollPosition(index: Int, offset: Int) {
+        groupsScrollPosition = ScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
+    }
+
+    fun saveStarredScrollPosition(index: Int, offset: Int) {
+        starredScrollPosition = ScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
+    }
+
+    fun saveSearchScrollPosition(index: Int, offset: Int) {
+        searchScrollPosition = ScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
+    }
+
+    fun getGroupChannelScrollPosition(groupName: String): ScrollPosition {
+        return groupChannelScrollPositions[groupName] ?: ScrollPosition()
+    }
+
+    fun saveGroupChannelScrollPosition(groupName: String, index: Int, offset: Int) {
+        groupChannelScrollPositions[groupName] =
+            ScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
+    }
 
     val globalSearchResults: StateFlow<List<ChannelItem>> = combine(
         _contentTypeFilter,

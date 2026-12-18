@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,11 +51,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,7 +94,7 @@ fun MainScreen(
     val starredChannelUrls by viewModel.starredChannelUrls.collectAsState()
     val starredGroups by viewModel.starredGroups.collectAsState()
     val starredChannels by viewModel.starredChannels.collectAsState()
-    val channelsInGroup by viewModel.channelsInSelectedGroup.collectAsState()
+    val channelsInGroupState by viewModel.channelsInSelectedGroupState.collectAsState()
     val globalSearchResults by viewModel.globalSearchResults.collectAsState()
     val activeChannel by viewModel.activeChannel.collectAsState()
     val activeStreamUrlOverride by viewModel.activeStreamUrlOverride.collectAsState()
@@ -100,8 +103,102 @@ fun MainScreen(
 
     var showSettings by remember { mutableStateOf(false) }
 
+    // Hoist all list scroll states above fullscreen and tab/group switches so browsing
+    // never resets scroll position when clicking a group, playing a channel, or toggling fullscreen.
+    val groupsListState = remember {
+        LazyListState(
+            firstVisibleItemIndex = viewModel.groupsScrollPosition.index,
+            firstVisibleItemScrollOffset = viewModel.groupsScrollPosition.offset
+        )
+    }
+    val starredListState = remember {
+        LazyListState(
+            firstVisibleItemIndex = viewModel.starredScrollPosition.index,
+            firstVisibleItemScrollOffset = viewModel.starredScrollPosition.offset
+        )
+    }
+    val searchListState = remember {
+        LazyListState(
+            firstVisibleItemIndex = viewModel.searchScrollPosition.index,
+            firstVisibleItemScrollOffset = viewModel.searchScrollPosition.offset
+        )
+    }
+    val groupChannelListStates = remember { mutableMapOf<String, LazyListState>() }
+    val filteredGroupChannelListState = remember { KeyedLazyListState() }
+
+    val currentGroupFilter = Triple(contentTypeFilter, onlyStarredGroups, groupQuery.trim())
+    var lastGroupFilter by remember { mutableStateOf(currentGroupFilter) }
+    LaunchedEffect(currentGroupFilter) {
+        if (currentGroupFilter != lastGroupFilter) {
+            lastGroupFilter = currentGroupFilter
+            groupsListState.scrollToItem(0, 0)
+            viewModel.saveGroupsScrollPosition(0, 0)
+        }
+    }
+
+    val currentSearchFilter = contentTypeFilter to globalSearchQuery.trim()
+    var lastSearchFilter by remember { mutableStateOf(currentSearchFilter) }
+    LaunchedEffect(currentSearchFilter) {
+        if (currentSearchFilter != lastSearchFilter) {
+            lastSearchFilter = currentSearchFilter
+            searchListState.scrollToItem(0, 0)
+            viewModel.saveSearchScrollPosition(0, 0)
+        }
+    }
+
+    LaunchedEffect(groupsListState) {
+        snapshotFlow {
+            groupsListState.firstVisibleItemIndex to groupsListState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            if (viewModel.groups.value.isNotEmpty()) {
+                viewModel.saveGroupsScrollPosition(index, offset)
+            }
+        }
+    }
+
+    LaunchedEffect(starredListState) {
+        snapshotFlow {
+            starredListState.firstVisibleItemIndex to starredListState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            if (viewModel.starredGroups.value.isNotEmpty() || viewModel.starredChannels.value.isNotEmpty()) {
+                viewModel.saveStarredScrollPosition(index, offset)
+            }
+        }
+    }
+
+    LaunchedEffect(searchListState) {
+        snapshotFlow {
+            searchListState.firstVisibleItemIndex to searchListState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            if (viewModel.globalSearchResults.value.isNotEmpty()) {
+                viewModel.saveSearchScrollPosition(index, offset)
+            }
+        }
+    }
+
+    val activeUnfilteredGroup = if (selectedGroup != null && channelInGroupQuery.isBlank()) {
+        selectedGroup
+    } else {
+        null
+    }
+    LaunchedEffect(activeUnfilteredGroup) {
+        val grp = activeUnfilteredGroup ?: return@LaunchedEffect
+        val listState = groupChannelListStates.getOrPut(grp) {
+            val saved = viewModel.getGroupChannelScrollPosition(grp)
+            LazyListState(saved.index, saved.offset)
+        }
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            val currentState = viewModel.channelsInSelectedGroupState.value
+            if (currentState.groupName == grp && currentState.query.isEmpty() && currentState.channels.isNotEmpty()) {
+                viewModel.saveGroupChannelScrollPosition(grp, index, offset)
+            }
+        }
+    }
+
     // Keep CastController aware of the currently playing channel so connecting Cast mid-playback casts immediately
-    androidx.compose.runtime.LaunchedEffect(activeChannel, activeStreamUrlOverride, settings) {
+    LaunchedEffect(activeChannel, activeStreamUrlOverride, settings) {
         castController.updateActiveChannel(activeChannel, settings, activeStreamUrlOverride)
     }
 
@@ -185,6 +282,7 @@ fun MainScreen(
                 },
                 title = {
                     if (selectedGroup != null) {
+                        val isGroupLoaded = channelsInGroupState.groupName == selectedGroup
                         Column {
                             Text(
                                 text = selectedGroup!!,
@@ -194,7 +292,7 @@ fun MainScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${channelsInGroup.size} channels",
+                                text = if (isGroupLoaded) "${channelsInGroupState.channels.size} channels" else "Loading...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -335,55 +433,78 @@ fun MainScreen(
             }
 
             // Main Body
-            if (totalChannels == 0) {
-                WelcomeSetupView(
-                    initialUrl = settings.playlistUrl,
-                    syncState = syncState,
-                    onLoadPlaylist = { url -> viewModel.syncPlaylist(url) }
-                )
-            } else if (selectedGroup != null) {
-                ChannelListInGroupView(
-                    channels = channelsInGroup,
-                    query = channelInGroupQuery,
-                    activeStreamUrl = activeChannel?.streamUrl,
-                    onQueryChange = { viewModel.setChannelInGroupQuery(it) },
-                    onPlayChannel = playChannelAction,
-                    onToggleStarChannel = { viewModel.toggleStarChannel(it) }
-                )
-            } else {
-                when (selectedTab) {
-                    MainTab.GROUPS -> GroupsTabView(
-                        groups = groups,
-                        query = groupQuery,
-                        contentTypeFilter = contentTypeFilter,
-                        onlyStarredGroups = onlyStarredGroups,
-                        onQueryChange = { viewModel.setGroupQuery(it) },
-                        onContentTypeChange = { viewModel.setContentTypeFilter(it) },
-                        onToggleOnlyStarred = { viewModel.toggleOnlyStarredGroups() },
-                        onOpenGroup = { viewModel.openGroup(it) },
-                        onToggleStarGroup = { viewModel.toggleStarGroup(it) }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (totalChannels == 0) {
+                    WelcomeSetupView(
+                        initialUrl = settings.playlistUrl,
+                        syncState = syncState,
+                        onLoadPlaylist = { url -> viewModel.syncPlaylist(url) }
                     )
-
-                    MainTab.STARRED -> StarredTabView(
-                        starredGroups = starredGroups,
-                        starredChannels = starredChannels,
+                } else if (selectedGroup != null) {
+                    val grpName = selectedGroup!!
+                    val trimmedQuery = channelInGroupQuery.trim()
+                    val isGroupLoaded = channelsInGroupState.groupName == grpName &&
+                        channelsInGroupState.query == trimmedQuery
+                    val groupListState = if (trimmedQuery.isEmpty()) {
+                        groupChannelListStates.getOrPut(grpName) {
+                            val saved = viewModel.getGroupChannelScrollPosition(grpName)
+                            LazyListState(saved.index, saved.offset)
+                        }
+                    } else {
+                        filteredGroupChannelListState.getFor(grpName, trimmedQuery)
+                    }
+                    ChannelListInGroupView(
+                        channels = if (isGroupLoaded) channelsInGroupState.channels else emptyList(),
+                        isLoaded = isGroupLoaded,
+                        query = channelInGroupQuery,
                         activeStreamUrl = activeChannel?.streamUrl,
-                        onOpenGroup = { viewModel.openGroup(it) },
-                        onToggleStarGroup = { viewModel.toggleStarGroup(it) },
+                        listState = groupListState,
+                        onQueryChange = { viewModel.setChannelInGroupQuery(it) },
                         onPlayChannel = playChannelAction,
                         onToggleStarChannel = { viewModel.toggleStarChannel(it) }
                     )
+                } else {
+                    when (selectedTab) {
+                        MainTab.GROUPS -> GroupsTabView(
+                            groups = groups,
+                            query = groupQuery,
+                            contentTypeFilter = contentTypeFilter,
+                            onlyStarredGroups = onlyStarredGroups,
+                            listState = groupsListState,
+                            onQueryChange = { viewModel.setGroupQuery(it) },
+                            onContentTypeChange = { viewModel.setContentTypeFilter(it) },
+                            onToggleOnlyStarred = { viewModel.toggleOnlyStarredGroups() },
+                            onOpenGroup = { viewModel.openGroup(it) },
+                            onToggleStarGroup = { viewModel.toggleStarGroup(it) }
+                        )
 
-                    MainTab.SEARCH -> GlobalSearchTabView(
-                        query = globalSearchQuery,
-                        contentTypeFilter = contentTypeFilter,
-                        results = globalSearchResults,
-                        activeStreamUrl = activeChannel?.streamUrl,
-                        onQueryChange = { viewModel.setGlobalSearchQuery(it) },
-                        onContentTypeChange = { viewModel.setContentTypeFilter(it) },
-                        onPlayChannel = playChannelAction,
-                        onToggleStarChannel = { viewModel.toggleStarChannel(it) }
-                    )
+                        MainTab.STARRED -> StarredTabView(
+                            starredGroups = starredGroups,
+                            starredChannels = starredChannels,
+                            activeStreamUrl = activeChannel?.streamUrl,
+                            listState = starredListState,
+                            onOpenGroup = { viewModel.openGroup(it) },
+                            onToggleStarGroup = { viewModel.toggleStarGroup(it) },
+                            onPlayChannel = playChannelAction,
+                            onToggleStarChannel = { viewModel.toggleStarChannel(it) }
+                        )
+
+                        MainTab.SEARCH -> GlobalSearchTabView(
+                            query = globalSearchQuery,
+                            contentTypeFilter = contentTypeFilter,
+                            results = globalSearchResults,
+                            activeStreamUrl = activeChannel?.streamUrl,
+                            listState = searchListState,
+                            onQueryChange = { viewModel.setGlobalSearchQuery(it) },
+                            onContentTypeChange = { viewModel.setContentTypeFilter(it) },
+                            onPlayChannel = playChannelAction,
+                            onToggleStarChannel = { viewModel.toggleStarChannel(it) }
+                        )
+                    }
                 }
             }
         }
@@ -494,6 +615,7 @@ private fun GroupsTabView(
     query: String,
     contentTypeFilter: String,
     onlyStarredGroups: Boolean,
+    listState: LazyListState,
     onQueryChange: (String) -> Unit,
     onContentTypeChange: (String) -> Unit,
     onToggleOnlyStarred: () -> Unit,
@@ -546,7 +668,12 @@ private fun GroupsTabView(
         }
 
         if (groups.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
                     text = if (onlyStarredGroups) "No starred groups yet. Tap ★ on any group!" else "No matching groups",
                     color = TextSecondary
@@ -554,7 +681,10 @@ private fun GroupsTabView(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -575,6 +705,7 @@ private fun StarredTabView(
     starredGroups: List<GroupSummary>,
     starredChannels: List<ChannelItem>,
     activeStreamUrl: String?,
+    listState: LazyListState,
     onOpenGroup: (String) -> Unit,
     onToggleStarGroup: (String) -> Unit,
     onPlayChannel: (ChannelItem) -> Unit,
@@ -612,12 +743,13 @@ private fun StarredTabView(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (starredGroups.isNotEmpty()) {
-            item {
+            item(key = "header_starred_groups") {
                 Text(
                     text = "STARRED GROUPS (${starredGroups.size})",
                     style = MaterialTheme.typography.labelMedium,
@@ -636,7 +768,7 @@ private fun StarredTabView(
         }
 
         if (starredChannels.isNotEmpty()) {
-            item {
+            item(key = "header_starred_channels") {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "STARRED CHANNELS (${starredChannels.size})",
@@ -662,8 +794,10 @@ private fun StarredTabView(
 @Composable
 private fun ChannelListInGroupView(
     channels: List<ChannelItem>,
+    isLoaded: Boolean,
     query: String,
     activeStreamUrl: String?,
+    listState: LazyListState,
     onQueryChange: (String) -> Unit,
     onPlayChannel: (ChannelItem) -> Unit,
     onToggleStarChannel: (ChannelItem) -> Unit
@@ -674,19 +808,45 @@ private fun ChannelListInGroupView(
             onValueChange = onQueryChange,
             placeholder = "Filter channels in this group..."
         )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(channels, key = { "${it.id}_${it.streamUrl}" }) { channel ->
-                ChannelRowCard(
-                    channel = channel,
-                    isPlaying = channel.streamUrl == activeStreamUrl,
-                    showGroupSubtitle = false,
-                    onClick = { onPlayChannel(channel) },
-                    onToggleStar = { onToggleStarChannel(channel) }
+        if (!isLoaded) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = AccentBlue)
+            }
+        } else if (channels.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (query.isNotBlank()) "No channels matching \"$query\"" else "No channels in this group",
+                    color = TextSecondary
                 )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(channels, key = { "${it.id}_${it.streamUrl}" }) { channel ->
+                    ChannelRowCard(
+                        channel = channel,
+                        isPlaying = channel.streamUrl == activeStreamUrl,
+                        showGroupSubtitle = false,
+                        onClick = { onPlayChannel(channel) },
+                        onToggleStar = { onToggleStarChannel(channel) }
+                    )
+                }
             }
         }
     }
@@ -698,6 +858,7 @@ private fun GlobalSearchTabView(
     contentTypeFilter: String,
     results: List<ChannelItem>,
     activeStreamUrl: String?,
+    listState: LazyListState,
     onQueryChange: (String) -> Unit,
     onContentTypeChange: (String) -> Unit,
     onPlayChannel: (ChannelItem) -> Unit,
@@ -731,16 +892,29 @@ private fun GlobalSearchTabView(
         }
 
         if (query.trim().length < 2) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
                 Text("Type at least 2 characters to search all channels", color = TextSecondary)
             }
         } else if (results.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
                 Text("No channels found for \"$query\"", color = TextSecondary)
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -755,6 +929,20 @@ private fun GlobalSearchTabView(
                 }
             }
         }
+    }
+}
+
+private class KeyedLazyListState {
+    private var currentKey: Pair<String, String>? = null
+    private var currentState: LazyListState = LazyListState()
+
+    fun getFor(groupName: String, query: String): LazyListState {
+        val targetKey = groupName to query
+        if (currentKey != targetKey) {
+            currentKey = targetKey
+            currentState = LazyListState()
+        }
+        return currentState
     }
 }
 
