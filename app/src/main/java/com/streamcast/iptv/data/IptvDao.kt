@@ -91,8 +91,21 @@ interface IptvDao {
     )
     fun observeStarredChannels(query: String): Flow<List<ChannelItem>>
 
+    @Query(
+        """
+        SELECT id, name, groupName, logoUrl, streamUrl, tvgId, contentType, 0 AS isStarred
+        FROM channels
+        WHERE groupName IN (:groupNames)
+        ORDER BY id ASC
+        """
+    )
+    fun observeRawChannelsInGroups(groupNames: List<String>): Flow<List<ChannelItem>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun starGroup(entity: StarredGroupEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun starGroups(entities: List<StarredGroupEntity>)
 
     @Query("DELETE FROM starred_groups WHERE groupName = :groupName")
     suspend fun unstarGroup(groupName: String)
@@ -102,6 +115,9 @@ interface IptvDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun starChannel(entity: StarredChannelEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun starChannels(entities: List<StarredChannelEntity>)
 
     @Query("DELETE FROM starred_channels WHERE streamUrl = :streamUrl")
     suspend fun unstarChannel(streamUrl: String)

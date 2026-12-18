@@ -23,18 +23,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -48,6 +51,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -61,14 +65,20 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.streamcast.iptv.cast.CastController
 import com.streamcast.iptv.data.ChannelItem
+import com.streamcast.iptv.data.FootballCurator
+import com.streamcast.iptv.data.FootballLeague
+import com.streamcast.iptv.data.FootballPicksSnapshot
 import com.streamcast.iptv.data.GroupSummary
+import com.streamcast.iptv.data.QualityBadge
 import com.streamcast.iptv.player.PlayerManager
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,8 +98,13 @@ fun MainScreen(
     val settings by viewModel.settings.collectAsState()
     val totalChannels by viewModel.totalChannels.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
+    val selectedLeague by viewModel.selectedLeague.collectAsState()
+    val footballPicks by viewModel.footballPicks.collectAsState()
+    val filteredFootballPicks by viewModel.filteredFootballPicks.collectAsState()
+    val packActionMessage by viewModel.packActionMessage.collectAsState()
     val contentTypeFilter by viewModel.contentTypeFilter.collectAsState()
     val onlyStarredGroups by viewModel.onlyStarredGroups.collectAsState()
+    val onlyRecommendedGroups by viewModel.onlyRecommendedGroups.collectAsState()
     val groupQuery by viewModel.groupQuery.collectAsState()
     val selectedGroup by viewModel.selectedGroup.collectAsState()
     val channelInGroupQuery by viewModel.channelInGroupQuery.collectAsState()
@@ -110,6 +125,12 @@ fun MainScreen(
 
     // Hoist all list scroll states above fullscreen and tab/group switches so browsing
     // never resets scroll position when clicking a group, playing a channel, or toggling fullscreen.
+    val picksListState = remember {
+        LazyListState(
+            firstVisibleItemIndex = viewModel.picksScrollPosition.index,
+            firstVisibleItemScrollOffset = viewModel.picksScrollPosition.offset
+        )
+    }
     val groupsListState = remember {
         LazyListState(
             firstVisibleItemIndex = viewModel.groupsScrollPosition.index,
@@ -131,7 +152,16 @@ fun MainScreen(
     val groupChannelListStates = remember { mutableMapOf<String, LazyListState>() }
     val filteredGroupChannelListState = remember { KeyedLazyListState() }
 
-    val currentGroupFilter = Triple(contentTypeFilter, onlyStarredGroups, groupQuery.trim())
+    var lastSelectedLeague by remember { mutableStateOf(selectedLeague) }
+    LaunchedEffect(selectedLeague) {
+        if (selectedLeague != lastSelectedLeague) {
+            lastSelectedLeague = selectedLeague
+            picksListState.scrollToItem(0, 0)
+            viewModel.savePicksScrollPosition(0, 0)
+        }
+    }
+
+    val currentGroupFilter = listOf(contentTypeFilter, onlyStarredGroups, onlyRecommendedGroups, groupQuery.trim())
     var lastGroupFilter by remember { mutableStateOf(currentGroupFilter) }
     LaunchedEffect(currentGroupFilter) {
         if (currentGroupFilter != lastGroupFilter) {
@@ -148,6 +178,17 @@ fun MainScreen(
             lastSearchFilter = currentSearchFilter
             searchListState.scrollToItem(0, 0)
             viewModel.saveSearchScrollPosition(0, 0)
+        }
+    }
+
+    LaunchedEffect(picksListState) {
+        snapshotFlow {
+            picksListState.firstVisibleItemIndex to picksListState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            val snap = viewModel.filteredFootballPicks.value
+            if (snap.channels.isNotEmpty() || snap.groups.isNotEmpty()) {
+                viewModel.savePicksScrollPosition(index, offset)
+            }
         }
     }
 
@@ -389,13 +430,13 @@ fun MainScreen(
             if (selectedGroup == null && totalChannels > 0) {
                 NavigationBar(containerColor = SurfaceDark) {
                     NavigationBarItem(
-                        selected = selectedTab == MainTab.GROUPS,
-                        onClick = { viewModel.selectTab(MainTab.GROUPS) },
-                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                        label = { Text("Groups") },
+                        selected = selectedTab == MainTab.PICKS,
+                        onClick = { viewModel.selectTab(MainTab.PICKS) },
+                        icon = { Icon(Icons.Default.SportsSoccer, contentDescription = null) },
+                        label = { Text("Picks") },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = AccentBlue,
-                            selectedTextColor = AccentBlue,
+                            selectedIconColor = SuccessGreen,
+                            selectedTextColor = SuccessGreen,
                             indicatorColor = SurfaceElevated,
                             unselectedIconColor = TextSecondary,
                             unselectedTextColor = TextSecondary
@@ -409,6 +450,19 @@ fun MainScreen(
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = StarGold,
                             selectedTextColor = StarGold,
+                            indicatorColor = SurfaceElevated,
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == MainTab.GROUPS,
+                        onClick = { viewModel.selectTab(MainTab.GROUPS) },
+                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                        label = { Text("Groups") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AccentBlue,
+                            selectedTextColor = AccentBlue,
                             indicatorColor = SurfaceElevated,
                             unselectedIconColor = TextSecondary,
                             unselectedTextColor = TextSecondary
@@ -503,15 +557,33 @@ fun MainScreen(
                     )
                 } else {
                     when (selectedTab) {
+                        MainTab.PICKS -> FootballPicksTabView(
+                            picks = filteredFootballPicks,
+                            selectedLeague = selectedLeague,
+                            activeStreamUrl = activeChannel?.streamUrl,
+                            packActionMessage = packActionMessage,
+                            listState = picksListState,
+                            onSelectLeague = { viewModel.selectLeague(it) },
+                            onStarPack = { viewModel.starFootballPack(it) },
+                            onDismissPackMessage = { viewModel.clearPackActionMessage() },
+                            onOpenGroup = { viewModel.openGroup(it) },
+                            onToggleStarGroup = { viewModel.toggleStarGroup(it) },
+                            onPlayChannel = playChannelAction,
+                            onToggleStarChannel = { viewModel.toggleStarChannel(it) },
+                            onBrowseAllGroups = { viewModel.selectTab(MainTab.GROUPS) }
+                        )
+
                         MainTab.GROUPS -> GroupsTabView(
                             groups = groups,
                             query = groupQuery,
                             contentTypeFilter = contentTypeFilter,
                             onlyStarredGroups = onlyStarredGroups,
+                            onlyRecommendedGroups = onlyRecommendedGroups,
                             listState = groupsListState,
                             onQueryChange = { viewModel.setGroupQuery(it) },
                             onContentTypeChange = { viewModel.setContentTypeFilter(it) },
                             onToggleOnlyStarred = { viewModel.toggleOnlyStarredGroups() },
+                            onToggleOnlyRecommended = { viewModel.toggleOnlyRecommendedGroups() },
                             onOpenGroup = { viewModel.openGroup(it) },
                             onToggleStarGroup = { viewModel.toggleStarGroup(it) }
                         )
@@ -519,12 +591,16 @@ fun MainScreen(
                         MainTab.STARRED -> StarredTabView(
                             starredGroups = starredGroups,
                             starredChannels = starredChannels,
+                            footballPicks = footballPicks,
+                            packActionMessage = packActionMessage,
                             activeStreamUrl = activeChannel?.streamUrl,
                             listState = starredListState,
                             onOpenGroup = { viewModel.openGroup(it) },
                             onToggleStarGroup = { viewModel.toggleStarGroup(it) },
                             onPlayChannel = playChannelAction,
-                            onToggleStarChannel = { viewModel.toggleStarChannel(it) }
+                            onToggleStarChannel = { viewModel.toggleStarChannel(it) },
+                            onStarPack = { viewModel.starFootballPack(it) },
+                            onDismissPackMessage = { viewModel.clearPackActionMessage() }
                         )
 
                         MainTab.SEARCH -> GlobalSearchTabView(
@@ -644,15 +720,248 @@ private fun WelcomeSetupView(
 }
 
 @Composable
+private fun FootballPicksTabView(
+    picks: FootballPicksSnapshot,
+    selectedLeague: FootballLeague,
+    activeStreamUrl: String?,
+    packActionMessage: String?,
+    listState: LazyListState,
+    onSelectLeague: (FootballLeague) -> Unit,
+    onStarPack: (FootballLeague) -> Unit,
+    onDismissPackMessage: () -> Unit,
+    onOpenGroup: (String) -> Unit,
+    onToggleStarGroup: (String) -> Unit,
+    onPlayChannel: (ChannelItem) -> Unit,
+    onToggleStarChannel: (ChannelItem) -> Unit,
+    onBrowseAllGroups: () -> Unit
+) {
+    val allAlreadyStarred = (picks.channels.isNotEmpty() || picks.groups.isNotEmpty()) &&
+        picks.channels.all { it.channel.isStarred } &&
+        picks.groups.all { it.group.isStarred }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // League filter chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FootballLeague.entries.forEach { league ->
+                FilterChip(
+                    selected = selectedLeague == league,
+                    onClick = { onSelectLeague(league) },
+                    label = { Text(league.label) },
+                    leadingIcon = if (league == FootballLeague.ALL) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.SportsSoccer,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = if (selectedLeague == league) SuccessGreen else TextSecondary
+                            )
+                        }
+                    } else null,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = SuccessGreen.copy(alpha = 0.18f),
+                        selectedLabelColor = SuccessGreen
+                    )
+                )
+            }
+        }
+
+        if (picks.channels.isEmpty() && picks.groups.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.SportsSoccer,
+                        contentDescription = null,
+                        tint = AccentBlue,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "No matching ${selectedLeague.label} UHD feeds found",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Your provider may use different group names. Browse Groups or Search to star your favorites.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = onBrowseAllGroups,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                    ) {
+                        Text("Browse All Groups")
+                    }
+                }
+            }
+            return
+        }
+
+        // One-tap Star Pack bar
+        Surface(
+            color = SurfaceDark,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${selectedLeague.label} Starter Pack",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "${picks.channels.size} UHD/RAW channels • ${picks.groups.size} top groups",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    if (allAlreadyStarred) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = SuccessGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "All Starred",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SuccessGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = { onStarPack(selectedLeague) },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = StarGold.copy(alpha = 0.18f),
+                                contentColor = StarGold
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Star All", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                if (packActionMessage != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = packActionMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SuccessGreen,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onDismissPackMessage,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) {
+                            Text("OK", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (picks.channels.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "TOP UHD & RAW CHANNELS (${picks.channels.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SuccessGreen,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+                items(picks.channels, key = { "pick_ch_${it.channel.streamUrl}" }) { pick ->
+                    ChannelRowCard(
+                        channel = pick.channel,
+                        isPlaying = pick.channel.streamUrl == activeStreamUrl,
+                        showGroupSubtitle = true,
+                        customBadge = pick.badge,
+                        customSubtitle = "${pick.note} • ${pick.channel.groupName}",
+                        onClick = { onPlayChannel(pick.channel) },
+                        onToggleStar = { onToggleStarChannel(pick.channel) }
+                    )
+                }
+            }
+
+            if (picks.groups.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "RECOMMENDED GROUPS (${picks.groups.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AccentBlue,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+                items(picks.groups, key = { "pick_grp_${it.group.name}" }) { pick ->
+                    GroupRowCard(
+                        group = pick.group,
+                        customBadge = pick.badge,
+                        customNote = pick.note,
+                        onClick = { onOpenGroup(pick.group.name) },
+                        onToggleStar = { onToggleStarGroup(pick.group.name) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GroupsTabView(
     groups: List<GroupSummary>,
     query: String,
     contentTypeFilter: String,
     onlyStarredGroups: Boolean,
+    onlyRecommendedGroups: Boolean,
     listState: LazyListState,
     onQueryChange: (String) -> Unit,
     onContentTypeChange: (String) -> Unit,
     onToggleOnlyStarred: () -> Unit,
+    onToggleOnlyRecommended: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onToggleStarGroup: (String) -> Unit
 ) {
@@ -670,6 +979,23 @@ private fun GroupsTabView(
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            FilterChip(
+                selected = onlyRecommendedGroups,
+                onClick = onToggleOnlyRecommended,
+                label = { Text("Recommended") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.SportsSoccer,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (onlyRecommendedGroups) SuccessGreen else TextSecondary
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SuccessGreen.copy(alpha = 0.18f),
+                    selectedLabelColor = SuccessGreen
+                )
+            )
             FilterChip(
                 selected = onlyStarredGroups,
                 onClick = onToggleOnlyStarred,
@@ -709,7 +1035,11 @@ private fun GroupsTabView(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (onlyStarredGroups) "No starred groups yet. Tap ★ on any group!" else "No matching groups",
+                    text = when {
+                        onlyRecommendedGroups -> "No recommended football groups match your filter"
+                        onlyStarredGroups -> "No starred groups yet. Tap ★ on any group!"
+                        else -> "No matching groups"
+                    },
                     color = TextSecondary
                 )
             }
@@ -738,13 +1068,19 @@ private fun GroupsTabView(
 private fun StarredTabView(
     starredGroups: List<GroupSummary>,
     starredChannels: List<ChannelItem>,
+    footballPicks: FootballPicksSnapshot,
+    packActionMessage: String?,
     activeStreamUrl: String?,
     listState: LazyListState,
     onOpenGroup: (String) -> Unit,
     onToggleStarGroup: (String) -> Unit,
     onPlayChannel: (ChannelItem) -> Unit,
-    onToggleStarChannel: (ChannelItem) -> Unit
+    onToggleStarChannel: (ChannelItem) -> Unit,
+    onStarPack: (FootballLeague) -> Unit,
+    onDismissPackMessage: () -> Unit
 ) {
+    val hasPicksAvailable = footballPicks.groups.isNotEmpty() || footballPicks.channels.isNotEmpty()
+
     if (starredGroups.isEmpty() && starredChannels.isEmpty()) {
         Box(
             modifier = Modifier
@@ -767,10 +1103,47 @@ private fun StarredTabView(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Tap ★ on your favorite groups or channels to pin them here for instant access.",
+                    text = "Tap ★ on your favorite groups or channels, or load a one-tap UHD Football starter pack below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+
+                if (hasPicksAvailable) {
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = { onStarPack(FootballLeague.ALL) },
+                        colors = ButtonDefaults.buttonColors(containerColor = StarGold, contentColor = BgDark),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Star Full UHD Football Pack", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        listOf(
+                            FootballLeague.PREMIER_LEAGUE,
+                            FootballLeague.BUNDESLIGA,
+                            FootballLeague.EREDIVISIE
+                        ).forEach { league ->
+                            FilledTonalButton(
+                                onClick = { onStarPack(league) },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = SurfaceElevated,
+                                    contentColor = TextPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("+ ${league.label}", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
             }
         }
         return
@@ -782,6 +1155,34 @@ private fun StarredTabView(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (packActionMessage != null) {
+            item {
+                Surface(
+                    color = SuccessGreen.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = packActionMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SuccessGreen,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onDismissPackMessage,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) {
+                            Text("OK", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
         if (starredGroups.isNotEmpty()) {
             item(key = "header_starred_groups") {
                 Text(
@@ -820,6 +1221,48 @@ private fun StarredTabView(
                     onClick = { onPlayChannel(channel) },
                     onToggleStar = { onToggleStarChannel(channel) }
                 )
+            }
+        }
+
+        val hasUnstarredPicks = footballPicks.groups.any { !it.group.isStarred } ||
+            footballPicks.channels.any { !it.channel.isStarred }
+        if (hasPicksAvailable && hasUnstarredPicks) {
+            item {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = SurfaceDark,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "QUICK-ADD UHD FOOTBALL PACKS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FootballLeague.entries.forEach { league ->
+                                FilledTonalButton(
+                                    onClick = { onStarPack(league) },
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = SurfaceElevated,
+                                        contentColor = if (league == FootballLeague.ALL) StarGold else TextPrimary
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("+ ${league.label}", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1015,9 +1458,20 @@ private fun SearchField(
 @Composable
 private fun GroupRowCard(
     group: GroupSummary,
+    customBadge: String? = null,
+    customNote: String? = null,
     onClick: () -> Unit,
     onToggleStar: () -> Unit
 ) {
+    val qualityInfo = remember(group.name) { FootballCurator.inspectGroupQuality(group.name) }
+    val badgeText = customBadge ?: qualityInfo.badge
+    val badgeColor = when {
+        qualityInfo.isStaleOrLowQuality -> DangerRed
+        badgeText?.contains("UHD", ignoreCase = true) == true || badgeText?.contains("4K", ignoreCase = true) == true -> AccentBlue
+        badgeText != null -> SuccessGreen
+        else -> AccentBlue
+    }
+
     Surface(
         color = SurfaceDark,
         shape = RoundedCornerShape(12.dp),
@@ -1035,23 +1489,39 @@ private fun GroupRowCard(
             Icon(
                 imageVector = Icons.Default.Folder,
                 contentDescription = null,
-                tint = if (group.isStarred) StarGold else AccentBlue,
+                tint = when {
+                    group.isStarred -> StarGold
+                    qualityInfo.isRecommended -> SuccessGreen
+                    qualityInfo.isStaleOrLowQuality -> TextSecondary
+                    else -> AccentBlue
+                },
                 modifier = Modifier.size(22.dp)
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = if (qualityInfo.isStaleOrLowQuality) TextSecondary else TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (badgeText != null) {
+                        QualityPillBadge(text = badgeText, color = badgeColor)
+                    }
+                }
                 Text(
-                    text = group.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = TextPrimary,
+                    text = if (customNote != null) "${group.channelCount} ch • $customNote" else "${group.channelCount} channels",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${group.channelCount} channels",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
                 )
             }
             IconButton(onClick = onToggleStar) {
@@ -1070,9 +1540,24 @@ private fun ChannelRowCard(
     channel: ChannelItem,
     isPlaying: Boolean,
     showGroupSubtitle: Boolean,
+    customBadge: String? = null,
+    customSubtitle: String? = null,
     onClick: () -> Unit,
     onToggleStar: () -> Unit
 ) {
+    val autoBadge = remember(channel.name) { FootballCurator.detectChannelBadge(channel.name) }
+    val badgeText = customBadge ?: autoBadge?.label
+    val badgeColor = when {
+        customBadge != null && (customBadge.contains("UHD", ignoreCase = true) || customBadge.contains("3840")) -> AccentBlue
+        customBadge != null -> SuccessGreen
+        autoBadge == QualityBadge.UHD_3840P -> AccentBlue
+        autoBadge == QualityBadge.RAW -> SuccessGreen
+        autoBadge == QualityBadge.HEVC -> BadgePurple
+        autoBadge == QualityBadge.LOW_RES -> TextSecondary
+        else -> AccentBlue
+    }
+    val subtitleText = customSubtitle ?: if (showGroupSubtitle) channel.groupName else null
+
     Surface(
         color = if (isPlaying) SurfaceElevated else SurfaceDark,
         shape = RoundedCornerShape(12.dp),
@@ -1116,17 +1601,30 @@ private fun ChannelRowCard(
             Spacer(Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = channel.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isPlaying) AccentBlue else TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (showGroupSubtitle) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = channel.groupName,
+                        text = channel.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            isPlaying -> AccentBlue
+                            autoBadge == QualityBadge.LOW_RES -> TextSecondary
+                            else -> TextPrimary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (badgeText != null) {
+                        QualityPillBadge(text = badgeText, color = badgeColor)
+                    }
+                }
+                if (subtitleText != null) {
+                    Text(
+                        text = subtitleText,
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         maxLines = 1,
@@ -1143,5 +1641,22 @@ private fun ChannelRowCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun QualityPillBadge(text: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }

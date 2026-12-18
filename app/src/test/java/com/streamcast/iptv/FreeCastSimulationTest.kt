@@ -15,8 +15,11 @@ import com.streamcast.iptv.player.PlayerManager
 import com.streamcast.iptv.ui.MainTab
 import com.streamcast.iptv.ui.MainViewModel
 import com.streamcast.iptv.ui.ScrollPosition
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
@@ -271,53 +274,132 @@ class FreeCastSimulationTest {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun testScrollPositionsAndGroupChannelOrderPreservedWhileBrowsing() = runBlocking {
-        val sampleChannels = listOf(
-            ChannelEntity(name = "NL 1", groupName = "NL| LIVE", logoUrl = "", streamUrl = "http://x/nl1.ts", tvgId = "", contentType = "LIVE"),
-            ChannelEntity(name = "NL 2", groupName = "NL| LIVE", logoUrl = "", streamUrl = "http://x/nl2.ts", tvgId = "", contentType = "LIVE"),
-            ChannelEntity(name = "NL 3", groupName = "NL| LIVE", logoUrl = "", streamUrl = "http://x/nl3.ts", tvgId = "", contentType = "LIVE"),
-            ChannelEntity(name = "DE 1", groupName = "DE| LIVE", logoUrl = "", streamUrl = "http://x/de1.ts", tvgId = "", contentType = "LIVE")
+        kotlinx.coroutines.Dispatchers.setMain(kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val sampleChannels = listOf(
+                ChannelEntity(name = "NL 1", groupName = "NL| LIVE", logoUrl = "", streamUrl = "http://x/nl1.ts", tvgId = "", contentType = "LIVE"),
+                ChannelEntity(name = "NL 2", groupName = "NL| LIVE", logoUrl = "", streamUrl = "http://x/nl2.ts", tvgId = "", contentType = "LIVE"),
+                ChannelEntity(name = "NL 3", groupName = "NL| LIVE", logoUrl = "", streamUrl = "http://x/nl3.ts", tvgId = "", contentType = "LIVE"),
+                ChannelEntity(name = "DE 1", groupName = "DE| LIVE", logoUrl = "", streamUrl = "http://x/de1.ts", tvgId = "", contentType = "LIVE")
+            )
+            db.iptvDao().insertChannels(sampleChannels)
+
+            val vm = MainViewModel(repo, PlayerManager(context))
+            assertEquals(MainTab.PICKS, vm.selectedTab.value)
+            vm.savePicksScrollPosition(7, 45)
+
+            // Scroll Groups tab, open a group, play a channel, close group -> Groups scroll position stays intact
+            vm.selectTab(MainTab.GROUPS)
+            vm.saveGroupsScrollPosition(42, 180)
+            vm.openGroup("NL| LIVE")
+
+            val loadedState = vm.channelsInSelectedGroupState.first { it.groupName == "NL| LIVE" && it.channels.size == 3 }
+            assertEquals(listOf("NL 1", "NL 2", "NL 3"), loadedState.channels.map { it.name })
+
+            vm.saveGroupChannelScrollPosition("NL| LIVE", 2, 64)
+            vm.playChannel(loadedState.channels[2])
+
+            val afterPlay = vm.channelsInSelectedGroupState.first { it.groupName == "NL| LIVE" && it.channels.size == 3 }
+            assertEquals(listOf("NL 1", "NL 2", "NL 3"), afterPlay.channels.map { it.name })
+            assertEquals(ScrollPosition(2, 64), vm.getGroupChannelScrollPosition("NL| LIVE"))
+            assertEquals(ScrollPosition(42, 180), vm.groupsScrollPosition)
+
+            // Close group, browse another group, switch tabs -> both group list and per-group positions stay preserved
+            vm.closeGroup()
+            assertEquals(ScrollPosition(42, 180), vm.groupsScrollPosition)
+
+            vm.openGroup("DE| LIVE")
+            assertEquals(ScrollPosition(0, 0), vm.getGroupChannelScrollPosition("DE| LIVE"))
+            vm.saveGroupChannelScrollPosition("DE| LIVE", 1, 20)
+
+            vm.closeGroup()
+            vm.selectTab(MainTab.STARRED)
+            vm.saveStarredScrollPosition(5, 30)
+            vm.selectTab(MainTab.GROUPS)
+
+            assertEquals(ScrollPosition(7, 45), vm.picksScrollPosition)
+            assertEquals(ScrollPosition(42, 180), vm.groupsScrollPosition)
+            assertEquals(ScrollPosition(5, 30), vm.starredScrollPosition)
+            assertEquals(ScrollPosition(2, 64), vm.getGroupChannelScrollPosition("NL| LIVE"))
+            assertEquals(ScrollPosition(1, 20), vm.getGroupChannelScrollPosition("DE| LIVE"))
+
+            // Negative values clamp safely to 0
+            vm.saveSearchScrollPosition(-3, -10)
+            assertEquals(ScrollPosition(0, 0), vm.searchScrollPosition)
+        } finally {
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun testFootballCuratorAndOneTapStarPacks() = runBlocking {
+        // 1) Quality badge detection (true 3840p UHD vs fake 4K vs RAW vs low-res)
+        assertEquals(
+            com.streamcast.iptv.data.QualityBadge.UHD_3840P,
+            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("NOW: SKY SPORTS MAIN EVENT ᵁᴴᴰ ³⁸⁴⁰ᴾ")
         )
-        db.iptvDao().insertChannels(sampleChannels)
+        assertEquals(
+            com.streamcast.iptv.data.QualityBadge.UHD_3840P,
+            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("NL: ESPN UHD")
+        )
+        assertEquals(
+            null,
+            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("SKYGO: SKY SPORT BUNDESLIGA 10 4K")
+        )
+        assertEquals(
+            com.streamcast.iptv.data.QualityBadge.RAW,
+            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("DE: SKY SPORT BUNDESLIGA 1 HD (SAT)")
+        )
+        assertEquals(
+            com.streamcast.iptv.data.QualityBadge.LOW_RES,
+            com.streamcast.iptv.data.FootballCurator.detectChannelBadge("DE: SKY SPORT BUNDESLIGA 1 HD (720P)")
+        )
+        assertTrue(com.streamcast.iptv.data.FootballCurator.isStaleGroup("NL| VIAPLAY PPV ˢᵘᵖᵉʳ"))
+        assertFalse(com.streamcast.iptv.data.FootballCurator.isStaleGroup("NL| VIAPLAY PPV"))
 
-        val vm = MainViewModel(repo, PlayerManager(context))
+        // 2) Insert realistic channels across Premier League, Bundesliga, Eredivisie, and stale/divider entries
+        val sample = listOf(
+            ChannelEntity(name = "##### 4K ᵁᴴᴰ ³⁸⁴⁰ᴾ #####", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/div.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "4K: ESPN ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/espn4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "4K: NOW SPORTS PREMIER LEAGUE ᵁᴴᴰ ³⁸⁴⁰ᴾ ᴺᴹ", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/nowpl4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NOW: SKY SPORTS MAIN EVENT ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "UK| NOW TV SPORT ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/skyme.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "DE: SKY SPORT BUNDESLIGA ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "DE| BUNDESLIGA HD/4K", logoUrl = "", streamUrl = "http://x/bluhd.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "DE: SKY SPORT BUNDESLIGA 1 HD (720P)", groupName = "DE| BUNDESLIGA HD/4K", logoUrl = "", streamUrl = "http://x/bl720.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NL: ESPN UHD", groupName = "NL| SPORT HD/4K", logoUrl = "", streamUrl = "http://x/nlespnuhd.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NL: ESPN 1 ULTRA ᴿᴬᵂ", groupName = "NL| SPORT HD/4K", logoUrl = "", streamUrl = "http://x/nlespn1raw.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "Stale Match", groupName = "NL| VIAPLAY PPV ˢᵘᵖᵉʳ", logoUrl = "", streamUrl = "http://x/stale.ts", tvgId = "", contentType = "LIVE")
+        )
+        db.iptvDao().insertChannels(sample)
 
-        // Scroll Groups tab, open a group, play a channel, close group -> Groups scroll position stays intact
-        vm.saveGroupsScrollPosition(42, 180)
-        vm.openGroup("NL| LIVE")
+        val picks = repo.observeFootballPicks().first()
+        // Stale group must be excluded; 4 recommended groups matched
+        assertEquals(4, picks.groups.size)
+        assertFalse(picks.groups.any { it.group.name.contains("ˢᵘᵖᵉʳ") })
+        // Divider and 720p channel excluded from curated channels; 6 UHD/RAW picks kept
+        assertEquals(6, picks.channels.size)
+        assertFalse(picks.channels.any { it.channel.name.startsWith("###") })
 
-        val loadedState = vm.channelsInSelectedGroupState.first { it.groupName == "NL| LIVE" && it.channels.size == 3 }
-        assertEquals(listOf("NL 1", "NL 2", "NL 3"), loadedState.channels.map { it.name })
+        // Filter by Eredivisie and run one-tap Star Pack
+        val eredivisie = com.streamcast.iptv.data.FootballCurator.filterByLeague(
+            picks,
+            com.streamcast.iptv.data.FootballLeague.EREDIVISIE
+        )
+        assertEquals(2, eredivisie.groups.size) // 4K| UHD + NL| SPORT HD/4K
+        assertEquals(3, eredivisie.channels.size) // 4K ESPN UHD, NL ESPN UHD, NL ESPN 1 ULTRA RAW
 
-        vm.saveGroupChannelScrollPosition("NL| LIVE", 2, 64)
-        vm.playChannel(loadedState.channels[2])
+        val (starredG, starredC) = repo.starFootballPack(picks, com.streamcast.iptv.data.FootballLeague.EREDIVISIE)
+        assertEquals(2, starredG)
+        assertEquals(3, starredC)
 
-        val afterPlay = vm.channelsInSelectedGroupState.first { it.groupName == "NL| LIVE" && it.channels.size == 3 }
-        assertEquals(listOf("NL 1", "NL 2", "NL 3"), afterPlay.channels.map { it.name })
-        assertEquals(ScrollPosition(2, 64), vm.getGroupChannelScrollPosition("NL| LIVE"))
-        assertEquals(ScrollPosition(42, 180), vm.groupsScrollPosition)
+        val starredGroupsNow = repo.observeStarredGroupNames().first()
+        assertTrue("4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ" in starredGroupsNow)
+        assertTrue("NL| SPORT HD/4K" in starredGroupsNow)
+        assertFalse("DE| BUNDESLIGA HD/4K" in starredGroupsNow)
 
-        // Close group, browse another group, switch tabs -> both group list and per-group positions stay preserved
-        vm.closeGroup()
-        assertEquals(ScrollPosition(42, 180), vm.groupsScrollPosition)
-
-        vm.openGroup("DE| LIVE")
-        assertEquals(ScrollPosition(0, 0), vm.getGroupChannelScrollPosition("DE| LIVE"))
-        vm.saveGroupChannelScrollPosition("DE| LIVE", 1, 20)
-
-        vm.closeGroup()
-        vm.selectTab(MainTab.STARRED)
-        vm.saveStarredScrollPosition(5, 30)
-        vm.selectTab(MainTab.GROUPS)
-
-        assertEquals(ScrollPosition(42, 180), vm.groupsScrollPosition)
-        assertEquals(ScrollPosition(5, 30), vm.starredScrollPosition)
-        assertEquals(ScrollPosition(2, 64), vm.getGroupChannelScrollPosition("NL| LIVE"))
-        assertEquals(ScrollPosition(1, 20), vm.getGroupChannelScrollPosition("DE| LIVE"))
-
-        // Negative values clamp safely to 0
-        vm.saveSearchScrollPosition(-3, -10)
-        assertEquals(ScrollPosition(0, 0), vm.searchScrollPosition)
+        val updatedPicks = repo.observeFootballPicks().first()
+        assertTrue(updatedPicks.channels.first { it.channel.streamUrl == "http://x/espn4k.ts" }.channel.isStarred)
     }
 }

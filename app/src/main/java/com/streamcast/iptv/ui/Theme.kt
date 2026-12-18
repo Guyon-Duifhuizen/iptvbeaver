@@ -13,6 +13,8 @@ val StarGold = Color(0xFFFBBF24)
 val TextPrimary = Color(0xFFF1F5F9)
 val TextSecondary = Color(0xFF94A3B8)
 val DangerRed = Color(0xFFF87171)
+val SuccessGreen = Color(0xFF34D399)
+val BadgePurple = Color(0xFFA78BFA)
 
 private val StreamCastColorScheme = darkColorScheme(
     primary = AccentBlue,

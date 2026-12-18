@@ -13,8 +13,8 @@ android {
         applicationId = "com.freecast.iptv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.5.0"
+        versionCode = 9
+        versionName = "1.6.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -26,9 +26,9 @@ android {
         unitTests.all {
             it.systemProperty(
                 "robolectric.dependency.repo.url",
-                "https://maven-central.storage-download.googleapis.com/maven2"
+                "https://repo1.maven.org/maven2"
             )
-            it.systemProperty("robolectric.dependency.repo.id", "google-maven-central")
+            it.systemProperty("robolectric.dependency.repo.id", "mavenCentral")
         }
     }
 

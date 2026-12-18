@@ -4,7 +4,11 @@ import com.streamcast.iptv.parser.M3uParser
 import com.streamcast.iptv.parser.XtreamCredentials
 import com.streamcast.iptv.parser.XtreamParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,7 +33,7 @@ class IptvRepository(
         contentType: String,
         onlyStarred: Boolean,
         query: String
-    ): Flow<List<GroupSummary>> = kotlinx.coroutines.flow.combine(
+    ): Flow<List<GroupSummary>> = combine(
         dao.observeRawGroups(contentType, query),
         dao.observeStarredGroupNames()
     ) { rawGroups, starredNames ->
@@ -42,17 +46,17 @@ class IptvRepository(
     }
 
     fun observeStarredGroupNames(): Flow<Set<String>> =
-        kotlinx.coroutines.flow.combine(dao.observeStarredGroupNames()) { arr ->
+        combine(dao.observeStarredGroupNames()) { arr ->
             arr[0].toHashSet()
         }
 
     fun observeStarredChannelUrls(): Flow<Set<String>> =
-        kotlinx.coroutines.flow.combine(dao.observeStarredChannelUrls()) { arr ->
+        combine(dao.observeStarredChannelUrls()) { arr ->
             arr[0].toHashSet()
         }
 
     fun observeChannelsInGroup(groupName: String, query: String): Flow<List<ChannelItem>> =
-        kotlinx.coroutines.flow.combine(
+        combine(
             dao.observeRawChannelsInGroup(groupName, query),
             dao.observeStarredChannelUrls()
         ) { channels, starredUrls ->
@@ -61,7 +65,7 @@ class IptvRepository(
         }
 
     fun searchChannelsGlobal(contentType: String, query: String): Flow<List<ChannelItem>> =
-        kotlinx.coroutines.flow.combine(
+        combine(
             dao.searchRawChannelsGlobal(contentType, query),
             dao.observeStarredChannelUrls()
         ) { channels, starredUrls ->
@@ -78,6 +82,51 @@ class IptvRepository(
         } else {
             dao.starGroup(StarredGroupEntity(groupName = groupName))
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeFootballPicks(): Flow<FootballPicksSnapshot> {
+        val allLiveGroupsFlow = observeGroups(contentType = "LIVE", onlyStarred = false, query = "")
+        return allLiveGroupsFlow.flatMapLatest { liveGroups ->
+            val curatedGroups = FootballCurator.curateGroups(liveGroups)
+            val sourceGroupNames = FootballCurator.channelSourceGroupNames(liveGroups, curatedGroups)
+            if (sourceGroupNames.isEmpty()) {
+                flowOf(FootballPicksSnapshot(emptyList(), curatedGroups))
+            } else {
+                combine(
+                    dao.observeRawChannelsInGroups(sourceGroupNames),
+                    dao.observeStarredChannelUrls()
+                ) { rawChannels, starredUrls ->
+                    val starredSet = starredUrls.toHashSet()
+                    val hydrated = rawChannels.map { it.copy(isStarred = it.streamUrl in starredSet) }
+                    val curatedChannels = FootballCurator.curateChannels(hydrated)
+                    FootballPicksSnapshot(
+                        channels = curatedChannels,
+                        groups = curatedGroups
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun starFootballPack(snapshot: FootballPicksSnapshot, league: FootballLeague): Pair<Int, Int> {
+        val filtered = FootballCurator.filterByLeague(snapshot, league)
+        val now = System.currentTimeMillis()
+        val groupEntities = filtered.groups.mapIndexed { idx, item ->
+            StarredGroupEntity(groupName = item.group.name, starredAt = now - idx)
+        }
+        val channelEntities = filtered.channels.mapIndexed { idx, item ->
+            StarredChannelEntity(
+                streamUrl = item.channel.streamUrl,
+                name = item.channel.name,
+                groupName = item.channel.groupName,
+                logoUrl = item.channel.logoUrl,
+                starredAt = now - idx
+            )
+        }
+        if (groupEntities.isNotEmpty()) dao.starGroups(groupEntities)
+        if (channelEntities.isNotEmpty()) dao.starChannels(channelEntities)
+        return groupEntities.size to channelEntities.size
     }
 
     suspend fun toggleStarChannel(channel: ChannelItem) {
