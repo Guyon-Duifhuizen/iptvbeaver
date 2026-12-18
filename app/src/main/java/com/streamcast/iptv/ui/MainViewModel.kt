@@ -4,10 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.streamcast.iptv.cast.StreamUrlHelper
+import com.streamcast.iptv.data.BufferPreset
 import com.streamcast.iptv.data.ChannelItem
 import com.streamcast.iptv.data.GroupSummary
 import com.streamcast.iptv.data.IptvRepository
 import com.streamcast.iptv.data.UserSettings
+import com.streamcast.iptv.player.PlayerManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,7 +43,10 @@ data class GroupChannelsState(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class MainViewModel(private val repo: IptvRepository) : ViewModel() {
+class MainViewModel(
+    private val repo: IptvRepository,
+    private val playerManager: PlayerManager
+) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = repo.settings.stateIn(
         viewModelScope,
@@ -76,11 +81,23 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
     private val _globalSearchQuery = MutableStateFlow("")
     val globalSearchQuery: StateFlow<String> = _globalSearchQuery.asStateFlow()
 
-    private val _activeChannel = MutableStateFlow<ChannelItem?>(null)
-    val activeChannel: StateFlow<ChannelItem?> = _activeChannel.asStateFlow()
+    // Backed by application-scoped PlayerManager so returning from background audio
+    // or Activity recreation restores the playing channel immediately.
+    val activeChannel: StateFlow<ChannelItem?> = playerManager.playbackState
+        .map { it.activeChannel }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            playerManager.playbackState.value.activeChannel
+        )
 
-    private val _activeStreamUrlOverride = MutableStateFlow<String?>(null)
-    val activeStreamUrlOverride: StateFlow<String?> = _activeStreamUrlOverride.asStateFlow()
+    val activeStreamUrlOverride: StateFlow<String?> = playerManager.playbackState
+        .map { it.streamUrlOverride }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            playerManager.playbackState.value.streamUrlOverride
+        )
 
     private val _syncState = MutableStateFlow(SyncState())
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
@@ -207,21 +224,20 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
     }
 
     fun playChannel(channel: ChannelItem) {
-        _activeChannel.value = channel
-        _activeStreamUrlOverride.value = null
+        playerManager.setActiveChannel(channel, streamUrlOverride = null)
     }
 
     fun closePlayer() {
-        _activeChannel.value = null
-        _activeStreamUrlOverride.value = null
+        playerManager.stopAndClear()
     }
 
     fun toggleActiveStreamFormat(
         isCasting: Boolean = false,
         preferHlsForCast: Boolean = true
     ): String? {
-        val channel = _activeChannel.value ?: return null
-        val currentEffectiveUrl = _activeStreamUrlOverride.value ?: if (isCasting) {
+        val snapshot = playerManager.playbackState.value
+        val channel = snapshot.activeChannel ?: return null
+        val currentEffectiveUrl = snapshot.streamUrlOverride ?: if (isCasting) {
             StreamUrlHelper.prepareForCast(
                 originalUrl = channel.streamUrl,
                 contentType = channel.contentType,
@@ -231,7 +247,7 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
             channel.streamUrl
         }
         val toggled = StreamUrlHelper.toggleTsHls(currentEffectiveUrl)
-        _activeStreamUrlOverride.value = toggled
+        playerManager.setActiveChannel(channel, streamUrlOverride = toggled)
         return toggled
     }
 
@@ -245,9 +261,7 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
         viewModelScope.launch {
             repo.toggleStarChannel(channel)
             // Keep activeChannel's star icon in sync immediately
-            if (_activeChannel.value?.streamUrl == channel.streamUrl) {
-                _activeChannel.value = _activeChannel.value?.copy(isStarred = !channel.isStarred)
-            }
+            playerManager.updateActiveChannelStarred(channel.streamUrl, !channel.isStarred)
         }
     }
 
@@ -281,22 +295,29 @@ class MainViewModel(private val repo: IptvRepository) : ViewModel() {
         preferHls: Boolean,
         useProxy: Boolean,
         userAgent: String,
-        bufferPreset: com.streamcast.iptv.data.BufferPreset
+        bufferPreset: BufferPreset,
+        pipEnabled: Boolean = settings.value.pipEnabled,
+        backgroundAudioEnabled: Boolean = settings.value.backgroundAudioEnabled
     ) {
         viewModelScope.launch {
             repo.saveSettings(
                 userAgent = userAgent,
                 preferHlsForCast = preferHls,
                 useLocalCastProxy = useProxy,
-                bufferPreset = bufferPreset
+                bufferPreset = bufferPreset,
+                pipEnabled = pipEnabled,
+                backgroundAudioEnabled = backgroundAudioEnabled
             )
         }
     }
 
-    class Factory(private val repo: IptvRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repo: IptvRepository,
+        private val playerManager: PlayerManager
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repo) as T
+            return MainViewModel(repo, playerManager) as T
         }
     }
 }

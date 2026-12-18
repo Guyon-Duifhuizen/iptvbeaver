@@ -100,13 +100,17 @@ class IptvRepository(
         userAgent: String? = null,
         preferHlsForCast: Boolean? = null,
         useLocalCastProxy: Boolean? = null,
-        bufferPreset: BufferPreset? = null
+        bufferPreset: BufferPreset? = null,
+        pipEnabled: Boolean? = null,
+        backgroundAudioEnabled: Boolean? = null
     ) {
         playlistUrl?.let { preferences.savePlaylistUrl(it) }
         userAgent?.let { preferences.saveUserAgent(it) }
         preferHlsForCast?.let { preferences.setPreferHlsForCast(it) }
         useLocalCastProxy?.let { preferences.setUseLocalCastProxy(it) }
         bufferPreset?.let { preferences.setBufferPreset(it) }
+        pipEnabled?.let { preferences.setPipEnabled(it) }
+        backgroundAudioEnabled?.let { preferences.setBackgroundAudioEnabled(it) }
     }
 
     /**

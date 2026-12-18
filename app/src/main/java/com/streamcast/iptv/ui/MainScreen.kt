@@ -78,7 +78,12 @@ fun MainScreen(
     playerManager: PlayerManager,
     castController: CastController,
     isFullscreen: Boolean,
-    onSetFullscreen: (Boolean) -> Unit
+    isInPipMode: Boolean,
+    canEnterPip: Boolean,
+    onSetFullscreen: (Boolean) -> Unit,
+    onEnterPip: () -> Unit,
+    onVideoBoundsChanged: (android.graphics.Rect) -> Unit,
+    onStopPlayback: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsState()
     val totalChannels by viewModel.totalChannels.collectAsState()
@@ -202,14 +207,11 @@ fun MainScreen(
         castController.updateActiveChannel(activeChannel, settings, activeStreamUrlOverride)
     }
 
-    BackHandler(enabled = isFullscreen || activeChannel != null || selectedGroup != null) {
+    BackHandler(enabled = !isInPipMode && (isFullscreen || activeChannel != null || selectedGroup != null)) {
         when {
             isFullscreen -> onSetFullscreen(false)
             selectedGroup != null -> viewModel.closeGroup()
-            activeChannel != null -> {
-                playerManager.stop()
-                viewModel.closePlayer()
-            }
+            activeChannel != null -> onStopPlayback()
         }
     }
 
@@ -230,6 +232,37 @@ fun MainScreen(
         }
     }
 
+    // Picture-in-Picture mini floating window mode: full-bleed video with zero chrome
+    if (isInPipMode && activeChannel != null) {
+        val ch = activeChannel!!.let { it.copy(isStarred = it.streamUrl in starredChannelUrls) }
+        val effectiveUrl = if (castState.isConnected) {
+            castController.resolveCastTarget(ch, settings, activeStreamUrlOverride).url
+        } else {
+            activeStreamUrlOverride ?: ch.streamUrl
+        }
+        VideoPlayerPanel(
+            channel = ch,
+            streamUrl = effectiveUrl,
+            userAgent = settings.userAgent,
+            bufferPreset = settings.bufferPreset,
+            playerManager = playerManager,
+            castState = castState,
+            isFullscreen = false,
+            isInPipMode = true,
+            canEnterPip = canEnterPip,
+            onToggleFullscreen = {},
+            onEnterPip = {},
+            onVideoBoundsChanged = {},
+            onToggleStarChannel = { viewModel.toggleStarChannel(ch) },
+            onToggleFormat = { toggleFormatAction(ch) },
+            onCastTogglePlayPause = { castController.togglePlayPause() },
+            onCastDisconnect = { castController.stopCasting() },
+            onRecast = { castController.castChannel(ch, settings, activeStreamUrlOverride) },
+            onClose = onStopPlayback
+        )
+        return
+    }
+
     // Fullscreen video mode
     if (isFullscreen && activeChannel != null) {
         val ch = activeChannel!!.let { it.copy(isStarred = it.streamUrl in starredChannelUrls) }
@@ -246,17 +279,17 @@ fun MainScreen(
             playerManager = playerManager,
             castState = castState,
             isFullscreen = true,
+            isInPipMode = false,
+            canEnterPip = canEnterPip,
             onToggleFullscreen = { onSetFullscreen(false) },
+            onEnterPip = onEnterPip,
+            onVideoBoundsChanged = onVideoBoundsChanged,
             onToggleStarChannel = { viewModel.toggleStarChannel(ch) },
             onToggleFormat = { toggleFormatAction(ch) },
             onCastTogglePlayPause = { castController.togglePlayPause() },
             onCastDisconnect = { castController.stopCasting() },
             onRecast = { castController.castChannel(ch, settings, activeStreamUrlOverride) },
-            onClose = {
-                onSetFullscreen(false)
-                playerManager.stop()
-                viewModel.closePlayer()
-            }
+            onClose = onStopPlayback
         )
         return
     }
@@ -419,16 +452,17 @@ fun MainScreen(
                     playerManager = playerManager,
                     castState = castState,
                     isFullscreen = false,
+                    isInPipMode = false,
+                    canEnterPip = canEnterPip,
                     onToggleFullscreen = { onSetFullscreen(true) },
+                    onEnterPip = onEnterPip,
+                    onVideoBoundsChanged = onVideoBoundsChanged,
                     onToggleStarChannel = { viewModel.toggleStarChannel(ch) },
                     onToggleFormat = { toggleFormatAction(ch) },
                     onCastTogglePlayPause = { castController.togglePlayPause() },
                     onCastDisconnect = { castController.stopCasting() },
                     onRecast = { castController.castChannel(ch, settings, activeStreamUrlOverride) },
-                    onClose = {
-                        playerManager.stop()
-                        viewModel.closePlayer()
-                    }
+                    onClose = onStopPlayback
                 )
             }
 
@@ -516,8 +550,8 @@ fun MainScreen(
             syncState = syncState,
             onDismiss = { showSettings = false },
             onSyncPlaylist = { url, ua -> viewModel.syncPlaylist(url, ua) },
-            onSaveCastSettings = { hls, proxy, ua, preset ->
-                viewModel.updateCastSettings(hls, proxy, ua, preset)
+            onSaveCastSettings = { hls, proxy, ua, preset, pip, bgAudio ->
+                viewModel.updateCastSettings(hls, proxy, ua, preset, pip, bgAudio)
             }
         )
     }

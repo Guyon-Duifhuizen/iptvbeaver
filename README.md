@@ -7,6 +7,7 @@ An ad-free, fast Android IPTV player built for massive M3U / `m3u_plus` playlist
 - **Starred Groups & Starred Channels:** Pin your favorite groups and channels to the top and to the dedicated **Starred** tab. Stars are stored in separate tables so refreshing your playlist never wipes them.
 - **Fast Search & Filtering:** Filter groups by **Starred**, **Live TV**, **Movies**, **Series**, or search across all channels globally.
 - **ExoPlayer (Media3) Playback:** Supports `.ts`, `.m3u8`, `.mp4`, and `.mkv` streams with a configurable User-Agent, inline player for quick channel zapping, fullscreen landscape mode, and a **TS ↔ HLS** format toggle.
+- **Picture-in-Picture & Background Audio:** Leaving the app automatically shrinks playback into a floating mini video window with Play/Pause, Expand, and Audio-Only controls. Closing the mini window or turning off the screen keeps audio playing seamlessly in the background with lock-screen and notification controls (tap to enlarge back to video).
 - **Chromecast + Local Cast Proxy:** Automatically converts `.ts` links to `.m3u8` (HLS) for Chromecast and runs a lightweight local Wi-Fi HTTP proxy to inject CORS headers and User-Agent. Includes an external player handoff button as a fallback.
 
 ## Building

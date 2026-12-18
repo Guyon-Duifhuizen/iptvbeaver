@@ -60,6 +60,8 @@ data class UserSettings(
     val preferHlsForCast: Boolean = true,
     val useLocalCastProxy: Boolean = false,
     val bufferPreset: BufferPreset = BufferPreset.BALANCED,
+    val pipEnabled: Boolean = true,
+    val backgroundAudioEnabled: Boolean = true,
     val lastSyncedAt: Long = 0L
 ) {
     companion object {
@@ -74,6 +76,8 @@ class PlaylistPreferences(private val context: Context) {
         val PREFER_HLS_FOR_CAST = booleanPreferencesKey("prefer_hls_for_cast")
         val USE_LOCAL_CAST_PROXY = booleanPreferencesKey("use_local_cast_proxy")
         val BUFFER_PRESET = stringPreferencesKey("buffer_preset")
+        val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
+        val BACKGROUND_AUDIO_ENABLED = booleanPreferencesKey("background_audio_enabled")
         val LAST_SYNCED_AT = longPreferencesKey("last_synced_at")
     }
 
@@ -84,6 +88,8 @@ class PlaylistPreferences(private val context: Context) {
             preferHlsForCast = prefs[Keys.PREFER_HLS_FOR_CAST] ?: true,
             useLocalCastProxy = prefs[Keys.USE_LOCAL_CAST_PROXY] ?: false,
             bufferPreset = BufferPreset.fromKey(prefs[Keys.BUFFER_PRESET]),
+            pipEnabled = prefs[Keys.PIP_ENABLED] ?: true,
+            backgroundAudioEnabled = prefs[Keys.BACKGROUND_AUDIO_ENABLED] ?: true,
             lastSyncedAt = prefs[Keys.LAST_SYNCED_AT] ?: 0L
         )
     }
@@ -108,6 +114,14 @@ class PlaylistPreferences(private val context: Context) {
 
     suspend fun setBufferPreset(preset: BufferPreset) {
         context.dataStore.edit { it[Keys.BUFFER_PRESET] = preset.key }
+    }
+
+    suspend fun setPipEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PIP_ENABLED] = enabled }
+    }
+
+    suspend fun setBackgroundAudioEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BACKGROUND_AUDIO_ENABLED] = enabled }
     }
 
     suspend fun setLastSyncedAt(timestamp: Long) {

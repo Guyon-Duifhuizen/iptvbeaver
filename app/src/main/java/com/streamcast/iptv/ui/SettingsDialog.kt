@@ -41,20 +41,31 @@ fun SettingsDialog(
     syncState: SyncState,
     onDismiss: () -> Unit,
     onSyncPlaylist: (url: String, userAgent: String) -> Unit,
-    onSaveCastSettings: (preferHls: Boolean, useProxy: Boolean, userAgent: String, bufferPreset: BufferPreset) -> Unit
+    onSaveCastSettings: (
+        preferHls: Boolean,
+        useProxy: Boolean,
+        userAgent: String,
+        bufferPreset: BufferPreset,
+        pipEnabled: Boolean,
+        backgroundAudioEnabled: Boolean
+    ) -> Unit
 ) {
     var playlistUrl by remember(settings.playlistUrl) { mutableStateOf(settings.playlistUrl) }
     var userAgent by remember(settings.userAgent) { mutableStateOf(settings.userAgent) }
     var preferHls by remember(settings.preferHlsForCast) { mutableStateOf(settings.preferHlsForCast) }
     var useProxy by remember(settings.useLocalCastProxy) { mutableStateOf(settings.useLocalCastProxy) }
     var bufferPreset by remember(settings.bufferPreset) { mutableStateOf(settings.bufferPreset) }
+    var pipEnabled by remember(settings.pipEnabled) { mutableStateOf(settings.pipEnabled) }
+    var backgroundAudioEnabled by remember(settings.backgroundAudioEnabled) {
+        mutableStateOf(settings.backgroundAudioEnabled)
+    }
 
     AlertDialog(
         onDismissRequest = { if (!syncState.isSyncing) onDismiss() },
         containerColor = SurfaceDark,
         title = {
             Text(
-                text = "Playlist & Cast Settings",
+                text = "Playlist & Playback Settings",
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
@@ -78,7 +89,14 @@ fun SettingsDialog(
 
                 Button(
                     onClick = {
-                        onSaveCastSettings(preferHls, useProxy, userAgent, bufferPreset)
+                        onSaveCastSettings(
+                            preferHls,
+                            useProxy,
+                            userAgent,
+                            bufferPreset,
+                            pipEnabled,
+                            backgroundAudioEnabled
+                        )
                         onSyncPlaylist(playlistUrl, userAgent)
                     },
                     enabled = !syncState.isSyncing && playlistUrl.isNotBlank(),
@@ -122,6 +140,79 @@ fun SettingsDialog(
                 HorizontalDivider(color = SurfaceElevated)
 
                 Text(
+                    text = "Mini Window & Background Play",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            "Picture-in-Picture (Mini Window)",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Float video in a small window when you leave the app. Tap expand to enlarge.",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Switch(
+                        checked = pipEnabled,
+                        onCheckedChange = {
+                            pipEnabled = it
+                            onSaveCastSettings(
+                                preferHls,
+                                useProxy,
+                                userAgent,
+                                bufferPreset,
+                                it,
+                                backgroundAudioEnabled
+                            )
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            "Background Audio",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Keep listening when you close the mini window or turn off the screen.",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Switch(
+                        checked = backgroundAudioEnabled,
+                        onCheckedChange = {
+                            backgroundAudioEnabled = it
+                            onSaveCastSettings(
+                                preferHls,
+                                useProxy,
+                                userAgent,
+                                bufferPreset,
+                                pipEnabled,
+                                it
+                            )
+                        }
+                    )
+                }
+
+                HorizontalDivider(color = SurfaceElevated)
+
+                Text(
                     text = "Playback Smoothness (Phone)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -139,7 +230,14 @@ fun SettingsDialog(
                             selected = bufferPreset == preset,
                             onClick = {
                                 bufferPreset = preset
-                                onSaveCastSettings(preferHls, useProxy, userAgent, preset)
+                                onSaveCastSettings(
+                                    preferHls,
+                                    useProxy,
+                                    userAgent,
+                                    preset,
+                                    pipEnabled,
+                                    backgroundAudioEnabled
+                                )
                             },
                             label = { Text(preset.label) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -181,7 +279,14 @@ fun SettingsDialog(
                         checked = preferHls,
                         onCheckedChange = {
                             preferHls = it
-                            onSaveCastSettings(it, useProxy, userAgent, bufferPreset)
+                            onSaveCastSettings(
+                                it,
+                                useProxy,
+                                userAgent,
+                                bufferPreset,
+                                pipEnabled,
+                                backgroundAudioEnabled
+                            )
                         }
                     )
                 }
@@ -202,7 +307,14 @@ fun SettingsDialog(
                         checked = useProxy,
                         onCheckedChange = {
                             useProxy = it
-                            onSaveCastSettings(preferHls, it, userAgent, bufferPreset)
+                            onSaveCastSettings(
+                                preferHls,
+                                it,
+                                userAgent,
+                                bufferPreset,
+                                pipEnabled,
+                                backgroundAudioEnabled
+                            )
                         }
                     )
                 }
@@ -217,7 +329,7 @@ fun SettingsDialog(
                 )
 
                 Text(
-                    text = "FreeCast IPTV v1.4.2 • Ad-free",
+                    text = "FreeCast IPTV v1.5.0 • Ad-free",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -227,7 +339,14 @@ fun SettingsDialog(
             TextButton(
                 enabled = !syncState.isSyncing,
                 onClick = {
-                    onSaveCastSettings(preferHls, useProxy, userAgent, bufferPreset)
+                    onSaveCastSettings(
+                        preferHls,
+                        useProxy,
+                        userAgent,
+                        bufferPreset,
+                        pipEnabled,
+                        backgroundAudioEnabled
+                    )
                     onDismiss()
                 }
             ) {

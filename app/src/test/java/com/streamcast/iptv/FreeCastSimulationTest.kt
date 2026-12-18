@@ -11,6 +11,7 @@ import com.streamcast.iptv.data.IptvRepository
 import com.streamcast.iptv.data.PlaylistPreferences
 import com.streamcast.iptv.parser.XtreamCredentials
 import com.streamcast.iptv.parser.XtreamParser
+import com.streamcast.iptv.player.PlayerManager
 import com.streamcast.iptv.ui.MainTab
 import com.streamcast.iptv.ui.MainViewModel
 import com.streamcast.iptv.ui.ScrollPosition
@@ -280,7 +281,7 @@ class FreeCastSimulationTest {
         )
         db.iptvDao().insertChannels(sampleChannels)
 
-        val vm = MainViewModel(repo)
+        val vm = MainViewModel(repo, PlayerManager(context))
 
         // Scroll Groups tab, open a group, play a channel, close group -> Groups scroll position stays intact
         vm.saveGroupsScrollPosition(42, 180)
