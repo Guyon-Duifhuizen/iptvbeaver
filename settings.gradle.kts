@@ -16,5 +16,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FreeCastIPTV"
+rootProject.name = "IPTVBeaver"
 include(":app")

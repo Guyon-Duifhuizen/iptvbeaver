@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.streamcast.iptv"
+    namespace = "com.iptvbeaver.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.freecast.iptv"
+        applicationId = "com.iptvbeaver.app"
         minSdk = 24
         targetSdk = 35
         versionCode = 12

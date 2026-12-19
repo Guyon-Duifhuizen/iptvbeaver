@@ -1,4 +1,4 @@
-# FreeCast IPTV
+# IPTVBeaver
 
 An ad-free, fast Android IPTV player built for massive M3U / `m3u_plus` playlists with **Starred Groups**, **Starred Channels**, instant SQLite search, **Media3 (ExoPlayer)** playback, and **Google Cast (Chromecast)** support.
 
