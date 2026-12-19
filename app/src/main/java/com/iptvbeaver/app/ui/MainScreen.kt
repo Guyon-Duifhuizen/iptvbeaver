@@ -1,6 +1,12 @@
 package com.iptvbeaver.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -34,16 +41,22 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +80,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -77,6 +91,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.iptvbeaver.app.R
@@ -566,12 +581,13 @@ fun MainScreen(
                             selectedLeagues = selectedLeagues,
                             listState = groupsListState,
                             onQueryChange = { viewModel.setGroupQuery(it) },
-                            onContentTypeChange = { viewModel.setContentTypeFilter(it) },
+                            onToggleContentType = { viewModel.toggleContentTypeFilter(it) },
                             onToggleRegion = { viewModel.toggleRegion(it) },
                             onToggle4k = { viewModel.toggle4kFilter() },
                             onToggleLeague = { viewModel.toggleLeague(it) },
                             onClearRegions = { viewModel.clearRegions() },
-                            onClearQuickFilters = { viewModel.clearQuickFilters() },
+                            onClearLeagues = { viewModel.clearLeagues() },
+                            onClearAllFilters = { viewModel.clearAllFilters() },
                             onOpenGroup = { viewModel.openGroup(it) },
                             onToggleStarGroup = { viewModel.toggleStarGroup(it) }
                         )
@@ -586,12 +602,13 @@ fun MainScreen(
                             activeStreamUrl = activeChannel?.streamUrl,
                             listState = channelsListState,
                             onQueryChange = { viewModel.setChannelsQuery(it) },
-                            onContentTypeChange = { viewModel.setContentTypeFilter(it) },
+                            onToggleContentType = { viewModel.toggleContentTypeFilter(it) },
                             onToggleRegion = { viewModel.toggleRegion(it) },
                             onToggle4k = { viewModel.toggle4kFilter() },
                             onToggleLeague = { viewModel.toggleLeague(it) },
                             onClearRegions = { viewModel.clearRegions() },
-                            onClearQuickFilters = { viewModel.clearQuickFilters() },
+                            onClearLeagues = { viewModel.clearLeagues() },
+                            onClearAllFilters = { viewModel.clearAllFilters() },
                             onLoadMore = { viewModel.loadMoreChannels() },
                             onPlayChannel = playChannelAction,
                             onToggleStarChannel = { viewModel.toggleStarChannel(it) }
@@ -709,10 +726,30 @@ private fun WelcomeSetupView(
     }
 }
 
+internal fun formatLeagueFilterLabel(selectedLeagues: Set<FootballLeague>): String {
+    val ordered = QuickFilter.QUICK_LEAGUES.filter { it in selectedLeagues }
+    return when (ordered.size) {
+        0 -> "League"
+        1 -> ordered.first().label
+        else -> "Leagues (${ordered.size})"
+    }
+}
+
+internal fun formatRegionFilterLabel(selectedRegions: Set<RegionTag>): String {
+    val ordered = RegionTag.entries.filter { it in selectedRegions }
+    return when (ordered.size) {
+        0 -> "Region"
+        1 -> ordered.first().label
+        2 -> "${ordered[0].label}, ${ordered[1].label}"
+        else -> "${ordered[0].label}, ${ordered[1].label} +${ordered.size - 2}"
+    }
+}
+
 /**
- * Compact Material 3 quick filter rows at the top of Groups and Channels:
- * Row 1: 4K quality filter + Premier League, Bundesliga, Eredivisie, La Liga quick filters.
- * Row 2: Content type (All, Live TV, Movies, Series) + quick region toggles (NL, UK, DE, ES, PT).
+ * Single-row Gmail-style Material 3 quick filter bar directly beneath the search pill.
+ * No "All" pill: unselected state means All; tapping an active pill deselects it.
+ * Grouped multi-select filters (League, Region) use Gmail-style dropdown pills so everything
+ * stays compact on 1 row without long horizontal scrolling.
  */
 @Composable
 private fun UnifiedFilterChipsRow(
@@ -720,67 +757,143 @@ private fun UnifiedFilterChipsRow(
     selectedRegions: Set<RegionTag>,
     only4kFilter: Boolean,
     selectedLeagues: Set<FootballLeague>,
-    onContentTypeChange: (String) -> Unit,
+    onToggleContentType: (String) -> Unit,
     onToggleRegion: (RegionTag) -> Unit,
     onToggle4k: () -> Unit,
-    onToggleLeague: (FootballLeague) -> Unit
+    onToggleLeague: (FootballLeague) -> Unit,
+    onClearRegions: () -> Unit,
+    onClearLeagues: () -> Unit,
+    onClearAllFilters: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = colors.surface,
-        labelColor = colors.onSurfaceVariant,
-        iconColor = colors.onSurfaceVariant,
-        selectedContainerColor = colors.secondaryContainer,
-        selectedLabelColor = colors.onSecondaryContainer,
-        selectedLeadingIconColor = colors.onSecondaryContainer
-    )
-    val accentChipColors = FilterChipDefaults.filterChipColors(
-        containerColor = colors.surface,
-        labelColor = colors.onSurfaceVariant,
+    val pillShape = CircleShape
+
+    val gmailPillColors = FilterChipDefaults.filterChipColors(
+        containerColor = colors.surfaceContainerLow,
+        labelColor = colors.onSurface.copy(alpha = 0.88f),
         iconColor = colors.onSurfaceVariant,
         selectedContainerColor = colors.primaryContainer,
         selectedLabelColor = colors.onPrimaryContainer,
-        selectedLeadingIconColor = colors.onPrimaryContainer
+        selectedLeadingIconColor = colors.onPrimaryContainer,
+        selectedTrailingIconColor = colors.onPrimaryContainer
     )
-    val fourKChipColors = FilterChipDefaults.filterChipColors(
-        containerColor = colors.surface,
+    val fourKPillColors = FilterChipDefaults.filterChipColors(
+        containerColor = colors.surfaceContainerLow,
         labelColor = colors.onSurface,
         iconColor = colors.tertiary,
         selectedContainerColor = colors.tertiaryContainer,
         selectedLabelColor = colors.onTertiaryContainer,
-        selectedLeadingIconColor = colors.onTertiaryContainer
+        selectedLeadingIconColor = colors.onTertiaryContainer,
+        selectedTrailingIconColor = colors.onTertiaryContainer
     )
-    val chipBorder = FilterChipDefaults.filterChipBorder(
+    val clearPillColors = FilterChipDefaults.filterChipColors(
+        containerColor = colors.surfaceContainerHigh,
+        labelColor = colors.onSurfaceVariant,
+        iconColor = colors.onSurfaceVariant
+    )
+    val unselectedBorder = FilterChipDefaults.filterChipBorder(
         enabled = true,
         selected = false,
-        borderColor = colors.outlineVariant,
-        selectedBorderColor = colors.secondaryContainer
+        borderColor = colors.outlineVariant.copy(alpha = 0.7f),
+        selectedBorderColor = Color.Transparent,
+        borderWidth = 1.dp
     )
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    val activeCategoryCount =
+        (if (only4kFilter) 1 else 0) +
+            (if (selectedLeagues.isNotEmpty()) 1 else 0) +
+            (if (selectedRegions.isNotEmpty()) 1 else 0) +
+            (if (contentTypeFilter != "ALL") 1 else 0)
+
+    var leagueMenuExpanded by remember { mutableStateOf(false) }
+    var regionMenuExpanded by remember { mutableStateOf(false) }
+    val leagueArrowRotation by animateFloatAsState(
+        targetValue = if (leagueMenuExpanded) 180f else 0f,
+        label = "leagueArrowRotation"
+    )
+    val regionArrowRotation by animateFloatAsState(
+        targetValue = if (regionMenuExpanded) 180f else 0f,
+        label = "regionArrowRotation"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Row 1: 4K + Football League quick filters
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Compact Clear pill appears smoothly only when 2+ filter categories are active
+        AnimatedVisibility(
+            visible = activeCategoryCount >= 2,
+            enter = fadeIn() + expandHorizontally(),
+            exit = fadeOut() + shrinkHorizontally()
         ) {
             FilterChip(
-                selected = only4kFilter,
-                onClick = onToggle4k,
+                selected = false,
+                onClick = onClearAllFilters,
                 label = {
                     Text(
-                        text = "4K",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
+                        text = "Clear",
+                        style = MaterialTheme.typography.labelLarge
                     )
                 },
-                leadingIcon = if (only4kFilter) {
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear all filters",
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                shape = pillShape,
+                colors = clearPillColors,
+                border = null,
+                modifier = Modifier.height(34.dp)
+            )
+        }
+
+        // 1) 4K one-tap toggle pill
+        FilterChip(
+            selected = only4kFilter,
+            onClick = onToggle4k,
+            label = {
+                Text(
+                    text = "4K",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            leadingIcon = if (only4kFilter) {
+                {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else null,
+            shape = pillShape,
+            colors = fourKPillColors,
+            border = if (only4kFilter) null else unselectedBorder,
+            modifier = Modifier.height(34.dp)
+        )
+
+        // 2) League Gmail-style dropdown pill
+        Box {
+            val hasLeagues = selectedLeagues.isNotEmpty()
+            FilterChip(
+                selected = hasLeagues,
+                onClick = { leagueMenuExpanded = true },
+                label = {
+                    Text(
+                        text = formatLeagueFilterLabel(selectedLeagues),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (hasLeagues) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                },
+                leadingIcon = if (hasLeagues) {
                     {
                         Icon(
                             imageVector = Icons.Rounded.Check,
@@ -789,87 +902,181 @@ private fun UnifiedFilterChipsRow(
                         )
                     }
                 } else null,
-                shape = RoundedCornerShape(10.dp),
-                colors = fourKChipColors,
-                border = if (only4kFilter) null else chipBorder,
-                modifier = Modifier.height(32.dp)
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDropDown,
+                        contentDescription = "Select leagues",
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(leagueArrowRotation)
+                    )
+                },
+                shape = pillShape,
+                colors = gmailPillColors,
+                border = if (hasLeagues) null else unselectedBorder,
+                modifier = Modifier.height(34.dp)
             )
 
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(colors.outlineVariant)
-            )
-
-            QuickFilter.QUICK_LEAGUES.forEach { league ->
-                val selected = league in selectedLeagues
-                FilterChip(
-                    selected = selected,
-                    onClick = { onToggleLeague(league) },
-                    label = { Text(league.label, style = MaterialTheme.typography.labelLarge) },
-                    leadingIcon = if (selected) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    } else null,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = accentChipColors,
-                    border = if (selected) null else chipBorder,
-                    modifier = Modifier.height(32.dp)
+            DropdownMenu(
+                expanded = leagueMenuExpanded,
+                onDismissRequest = { leagueMenuExpanded = false },
+                offset = DpOffset(0.dp, 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = colors.surfaceContainerHigh,
+                tonalElevation = 3.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier.widthIn(min = 216.dp)
+            ) {
+                FilterDropdownHeader(
+                    title = "Football leagues",
+                    showClear = hasLeagues,
+                    onClear = {
+                        onClearLeagues()
+                        leagueMenuExpanded = false
+                    }
                 )
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+                QuickFilter.QUICK_LEAGUES.forEach { league ->
+                    val checked = league in selectedLeagues
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = league.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (checked) colors.onPrimaryContainer else colors.onSurface
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                contentDescription = null,
+                                tint = if (checked) colors.primary else colors.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        onClick = { onToggleLeague(league) },
+                        modifier = Modifier.background(
+                            if (checked) colors.primaryContainer.copy(alpha = 0.28f) else Color.Transparent
+                        )
+                    )
+                }
             }
         }
 
-        // Row 2: Content type + Region quick filters
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf("ALL" to "All", "LIVE" to "Live TV", "MOVIE" to "Movies", "SERIES" to "Series")
-                .forEach { (key, label) ->
-                    val selected = contentTypeFilter == key
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onContentTypeChange(key) },
-                        label = { Text(label, style = MaterialTheme.typography.labelLarge) },
-                        leadingIcon = if (selected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else null,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = chipColors,
-                        border = if (selected) null else chipBorder,
-                        modifier = Modifier.height(32.dp)
+        // 3) Region Gmail-style dropdown pill
+        Box {
+            val hasRegions = selectedRegions.isNotEmpty()
+            FilterChip(
+                selected = hasRegions,
+                onClick = { regionMenuExpanded = true },
+                label = {
+                    Text(
+                        text = formatRegionFilterLabel(selectedRegions),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (hasRegions) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
                     )
-                }
-
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(colors.outlineVariant)
+                },
+                leadingIcon = if (hasRegions) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else null,
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDropDown,
+                        contentDescription = "Select regions",
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(regionArrowRotation)
+                    )
+                },
+                shape = pillShape,
+                colors = gmailPillColors,
+                border = if (hasRegions) null else unselectedBorder,
+                modifier = Modifier.height(34.dp)
             )
 
-            RegionTag.entries.forEach { region ->
-                val selected = region in selectedRegions
+            DropdownMenu(
+                expanded = regionMenuExpanded,
+                onDismissRequest = { regionMenuExpanded = false },
+                offset = DpOffset(0.dp, 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = colors.surfaceContainerHigh,
+                tonalElevation = 3.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier.widthIn(min = 224.dp)
+            ) {
+                FilterDropdownHeader(
+                    title = "Regions",
+                    showClear = hasRegions,
+                    onClear = {
+                        onClearRegions()
+                        regionMenuExpanded = false
+                    }
+                )
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+                RegionTag.entries.forEach { region ->
+                    val checked = region in selectedRegions
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = region.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (checked) colors.onPrimaryContainer else colors.onSurface
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                contentDescription = null,
+                                tint = if (checked) colors.primary else colors.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Surface(
+                                color = if (checked) colors.primaryContainer else colors.surfaceContainerHighest,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = region.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (checked) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        },
+                        onClick = { onToggleRegion(region) },
+                        modifier = Modifier.background(
+                            if (checked) colors.primaryContainer.copy(alpha = 0.28f) else Color.Transparent
+                        )
+                    )
+                }
+            }
+        }
+
+        // 4) Content-type one-tap toggle pills (no "All" pill; deselecting returns to All)
+        listOf("LIVE" to "Live TV", "MOVIE" to "Movies", "SERIES" to "Series")
+            .forEach { (key, label) ->
+                val selected = contentTypeFilter == key
                 FilterChip(
                     selected = selected,
-                    onClick = { onToggleRegion(region) },
-                    label = { Text(region.label, style = MaterialTheme.typography.labelLarge) },
+                    onClick = { onToggleContentType(key) },
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    },
                     leadingIcon = if (selected) {
                         {
                             Icon(
@@ -879,12 +1086,45 @@ private fun UnifiedFilterChipsRow(
                             )
                         }
                     } else null,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = chipColors,
-                    border = if (selected) null else chipBorder,
-                    modifier = Modifier.height(32.dp)
+                    shape = pillShape,
+                    colors = gmailPillColors,
+                    border = if (selected) null else unselectedBorder,
+                    modifier = Modifier.height(34.dp)
                 )
             }
+    }
+}
+
+@Composable
+private fun FilterDropdownHeader(
+    title: String,
+    showClear: Boolean,
+    onClear: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant
+        )
+        if (showClear) {
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onClear)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
         }
     }
 }
@@ -899,12 +1139,13 @@ private fun GroupsTabView(
     selectedLeagues: Set<FootballLeague>,
     listState: LazyListState,
     onQueryChange: (String) -> Unit,
-    onContentTypeChange: (String) -> Unit,
+    onToggleContentType: (String) -> Unit,
     onToggleRegion: (RegionTag) -> Unit,
     onToggle4k: () -> Unit,
     onToggleLeague: (FootballLeague) -> Unit,
     onClearRegions: () -> Unit,
-    onClearQuickFilters: () -> Unit,
+    onClearLeagues: () -> Unit,
+    onClearAllFilters: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onToggleStarGroup: (String) -> Unit
 ) {
@@ -922,10 +1163,13 @@ private fun GroupsTabView(
             selectedRegions = selectedRegions,
             only4kFilter = only4kFilter,
             selectedLeagues = selectedLeagues,
-            onContentTypeChange = onContentTypeChange,
+            onToggleContentType = onToggleContentType,
             onToggleRegion = onToggleRegion,
             onToggle4k = onToggle4k,
-            onToggleLeague = onToggleLeague
+            onToggleLeague = onToggleLeague,
+            onClearRegions = onClearRegions,
+            onClearLeagues = onClearLeagues,
+            onClearAllFilters = onClearAllFilters
         )
 
         if (groups.isEmpty()) {
@@ -948,10 +1192,8 @@ private fun GroupsTabView(
                         Spacer(Modifier.height(12.dp))
                         FilledTonalButton(
                             onClick = {
-                                if (selectedRegions.isNotEmpty()) onClearRegions()
-                                if (only4kFilter || selectedLeagues.isNotEmpty()) onClearQuickFilters()
+                                onClearAllFilters()
                                 if (query.isNotBlank()) onQueryChange("")
-                                if (contentTypeFilter != "ALL") onContentTypeChange("ALL")
                             }
                         ) {
                             Text("Reset filters")
@@ -991,12 +1233,13 @@ private fun ChannelsTabView(
     activeStreamUrl: String?,
     listState: LazyListState,
     onQueryChange: (String) -> Unit,
-    onContentTypeChange: (String) -> Unit,
+    onToggleContentType: (String) -> Unit,
     onToggleRegion: (RegionTag) -> Unit,
     onToggle4k: () -> Unit,
     onToggleLeague: (FootballLeague) -> Unit,
     onClearRegions: () -> Unit,
-    onClearQuickFilters: () -> Unit,
+    onClearLeagues: () -> Unit,
+    onClearAllFilters: () -> Unit,
     onLoadMore: () -> Unit,
     onPlayChannel: (ChannelItem) -> Unit,
     onToggleStarChannel: (ChannelItem) -> Unit
@@ -1028,10 +1271,13 @@ private fun ChannelsTabView(
             selectedRegions = selectedRegions,
             only4kFilter = only4kFilter,
             selectedLeagues = selectedLeagues,
-            onContentTypeChange = onContentTypeChange,
+            onToggleContentType = onToggleContentType,
             onToggleRegion = onToggleRegion,
             onToggle4k = onToggle4k,
-            onToggleLeague = onToggleLeague
+            onToggleLeague = onToggleLeague,
+            onClearRegions = onClearRegions,
+            onClearLeagues = onClearLeagues,
+            onClearAllFilters = onClearAllFilters
         )
 
         if (channelsState.isLoading) {
@@ -1064,10 +1310,8 @@ private fun ChannelsTabView(
                         Spacer(Modifier.height(12.dp))
                         FilledTonalButton(
                             onClick = {
-                                if (selectedRegions.isNotEmpty()) onClearRegions()
-                                if (only4kFilter || selectedLeagues.isNotEmpty()) onClearQuickFilters()
+                                onClearAllFilters()
                                 if (query.isNotBlank()) onQueryChange("")
-                                if (contentTypeFilter != "ALL") onContentTypeChange("ALL")
                             }
                         ) {
                             Text("Reset filters")

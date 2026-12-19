@@ -550,4 +550,43 @@ class IptvBeaverSimulationTest {
         ).first()
         assertEquals(listOf("4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", "DE| BUNDESLIGA HD/4K"), bl4kGroups.map { it.name })
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun testContentTypePillToggleAndClearAllFilters() {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            val vm = MainViewModel(repo, PlayerManager(context))
+            assertEquals("ALL", vm.contentTypeFilter.value)
+
+            // Selecting a pill filters; tapping it again deselects back to ALL (no "All" pill needed)
+            vm.toggleContentTypeFilter("LIVE")
+            assertEquals("LIVE", vm.contentTypeFilter.value)
+            vm.toggleContentTypeFilter("LIVE")
+            assertEquals("ALL", vm.contentTypeFilter.value)
+
+            // Switching directly to another content type, then combining with 4K & leagues
+            vm.toggleContentTypeFilter("MOVIE")
+            assertEquals("MOVIE", vm.contentTypeFilter.value)
+            vm.toggleContentTypeFilter("SERIES")
+            assertEquals("SERIES", vm.contentTypeFilter.value)
+
+            vm.toggle4kFilter()
+            vm.toggleLeague(com.iptvbeaver.app.data.FootballLeague.EREDIVISIE)
+            assertTrue(vm.only4kFilter.value)
+            assertEquals(setOf(com.iptvbeaver.app.data.FootballLeague.EREDIVISIE), vm.selectedLeagues.value)
+
+            vm.clearLeagues()
+            assertTrue(vm.selectedLeagues.value.isEmpty())
+            assertTrue(vm.only4kFilter.value)
+
+            vm.toggleLeague(com.iptvbeaver.app.data.FootballLeague.PREMIER_LEAGUE)
+            vm.clearAllFilters()
+            assertEquals("ALL", vm.contentTypeFilter.value)
+            assertFalse(vm.only4kFilter.value)
+            assertTrue(vm.selectedLeagues.value.isEmpty())
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 }
