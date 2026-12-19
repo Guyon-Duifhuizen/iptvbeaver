@@ -82,7 +82,9 @@ import coil.compose.AsyncImage
 import com.iptvbeaver.app.R
 import com.iptvbeaver.app.cast.CastController
 import com.iptvbeaver.app.data.ChannelItem
+import com.iptvbeaver.app.data.FootballLeague
 import com.iptvbeaver.app.data.GroupSummary
+import com.iptvbeaver.app.data.QuickFilter
 import com.iptvbeaver.app.data.RegionTag
 import com.iptvbeaver.app.player.PlayerManager
 
@@ -96,12 +98,15 @@ fun MainScreen(
     isInPipMode: Boolean,
     canEnterPip: Boolean,
     onSetFullscreen: (Boolean) -> Unit,
+    onSettingsVisibleChanged: (Boolean) -> Unit = {},
     onEnterPip: () -> Unit,
     onVideoBoundsChanged: (android.graphics.Rect) -> Unit,
     onStopPlayback: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsState()
     val selectedRegions by viewModel.selectedRegions.collectAsState()
+    val only4kFilter by viewModel.only4kFilter.collectAsState()
+    val selectedLeagues by viewModel.selectedLeagues.collectAsState()
     val totalChannels by viewModel.totalChannels.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
     val contentTypeFilter by viewModel.contentTypeFilter.collectAsState()
@@ -122,6 +127,10 @@ fun MainScreen(
     val castState by castController.state.collectAsState()
 
     var showSettings by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showSettings) {
+        onSettingsVisibleChanged(showSettings)
+    }
 
     val groupsListState = remember {
         LazyListState(
@@ -144,7 +153,7 @@ fun MainScreen(
     val groupChannelListStates = remember { mutableMapOf<String, LazyListState>() }
     val filteredGroupChannelListState = remember { KeyedLazyListState() }
 
-    val currentGroupFilter = Triple(contentTypeFilter, groupQuery.trim(), selectedRegions)
+    val currentGroupFilter = listOf(contentTypeFilter, groupQuery.trim(), selectedRegions, only4kFilter, selectedLeagues)
     var lastGroupFilter by remember { mutableStateOf(currentGroupFilter) }
     LaunchedEffect(currentGroupFilter) {
         if (currentGroupFilter != lastGroupFilter) {
@@ -154,7 +163,7 @@ fun MainScreen(
         }
     }
 
-    val currentChannelsFilter = Triple(contentTypeFilter, channelsQuery.trim(), selectedRegions)
+    val currentChannelsFilter = listOf(contentTypeFilter, channelsQuery.trim(), selectedRegions, only4kFilter, selectedLeagues)
     var lastChannelsFilter by remember { mutableStateOf(currentChannelsFilter) }
     LaunchedEffect(currentChannelsFilter) {
         if (currentChannelsFilter != lastChannelsFilter) {
@@ -553,11 +562,16 @@ fun MainScreen(
                             query = groupQuery,
                             contentTypeFilter = contentTypeFilter,
                             selectedRegions = selectedRegions,
+                            only4kFilter = only4kFilter,
+                            selectedLeagues = selectedLeagues,
                             listState = groupsListState,
                             onQueryChange = { viewModel.setGroupQuery(it) },
                             onContentTypeChange = { viewModel.setContentTypeFilter(it) },
                             onToggleRegion = { viewModel.toggleRegion(it) },
+                            onToggle4k = { viewModel.toggle4kFilter() },
+                            onToggleLeague = { viewModel.toggleLeague(it) },
                             onClearRegions = { viewModel.clearRegions() },
+                            onClearQuickFilters = { viewModel.clearQuickFilters() },
                             onOpenGroup = { viewModel.openGroup(it) },
                             onToggleStarGroup = { viewModel.toggleStarGroup(it) }
                         )
@@ -567,12 +581,17 @@ fun MainScreen(
                             query = channelsQuery,
                             contentTypeFilter = contentTypeFilter,
                             selectedRegions = selectedRegions,
+                            only4kFilter = only4kFilter,
+                            selectedLeagues = selectedLeagues,
                             activeStreamUrl = activeChannel?.streamUrl,
                             listState = channelsListState,
                             onQueryChange = { viewModel.setChannelsQuery(it) },
                             onContentTypeChange = { viewModel.setContentTypeFilter(it) },
                             onToggleRegion = { viewModel.toggleRegion(it) },
+                            onToggle4k = { viewModel.toggle4kFilter() },
+                            onToggleLeague = { viewModel.toggleLeague(it) },
                             onClearRegions = { viewModel.clearRegions() },
+                            onClearQuickFilters = { viewModel.clearQuickFilters() },
                             onLoadMore = { viewModel.loadMoreChannels() },
                             onPlayChannel = playChannelAction,
                             onToggleStarChannel = { viewModel.toggleStarChannel(it) }
@@ -691,15 +710,20 @@ private fun WelcomeSetupView(
 }
 
 /**
- * Single horizontally scrollable Material 3 FilterChip row combining
- * content type filters and quick region toggles without clutter.
+ * Compact Material 3 quick filter rows at the top of Groups and Channels:
+ * Row 1: 4K quality filter + Premier League, Bundesliga, Eredivisie, La Liga quick filters.
+ * Row 2: Content type (All, Live TV, Movies, Series) + quick region toggles (NL, UK, DE, ES, PT).
  */
 @Composable
 private fun UnifiedFilterChipsRow(
     contentTypeFilter: String,
     selectedRegions: Set<RegionTag>,
+    only4kFilter: Boolean,
+    selectedLeagues: Set<FootballLeague>,
     onContentTypeChange: (String) -> Unit,
-    onToggleRegion: (RegionTag) -> Unit
+    onToggleRegion: (RegionTag) -> Unit,
+    onToggle4k: () -> Unit,
+    onToggleLeague: (FootballLeague) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val chipColors = FilterChipDefaults.filterChipColors(
@@ -710,6 +734,22 @@ private fun UnifiedFilterChipsRow(
         selectedLabelColor = colors.onSecondaryContainer,
         selectedLeadingIconColor = colors.onSecondaryContainer
     )
+    val accentChipColors = FilterChipDefaults.filterChipColors(
+        containerColor = colors.surface,
+        labelColor = colors.onSurfaceVariant,
+        iconColor = colors.onSurfaceVariant,
+        selectedContainerColor = colors.primaryContainer,
+        selectedLabelColor = colors.onPrimaryContainer,
+        selectedLeadingIconColor = colors.onPrimaryContainer
+    )
+    val fourKChipColors = FilterChipDefaults.filterChipColors(
+        containerColor = colors.surface,
+        labelColor = colors.onSurface,
+        iconColor = colors.tertiary,
+        selectedContainerColor = colors.tertiaryContainer,
+        selectedLabelColor = colors.onTertiaryContainer,
+        selectedLeadingIconColor = colors.onTertiaryContainer
+    )
     val chipBorder = FilterChipDefaults.filterChipBorder(
         enabled = true,
         selected = false,
@@ -717,21 +757,119 @@ private fun UnifiedFilterChipsRow(
         selectedBorderColor = colors.secondaryContainer
     )
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        listOf("ALL" to "All", "LIVE" to "Live TV", "MOVIE" to "Movies", "SERIES" to "Series")
-            .forEach { (key, label) ->
-                val selected = contentTypeFilter == key
+        // Row 1: 4K + Football League quick filters
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = only4kFilter,
+                onClick = onToggle4k,
+                label = {
+                    Text(
+                        text = "4K",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                leadingIcon = if (only4kFilter) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else null,
+                shape = RoundedCornerShape(10.dp),
+                colors = fourKChipColors,
+                border = if (only4kFilter) null else chipBorder,
+                modifier = Modifier.height(32.dp)
+            )
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(colors.outlineVariant)
+            )
+
+            QuickFilter.QUICK_LEAGUES.forEach { league ->
+                val selected = league in selectedLeagues
                 FilterChip(
                     selected = selected,
-                    onClick = { onContentTypeChange(key) },
-                    label = { Text(label, style = MaterialTheme.typography.labelLarge) },
+                    onClick = { onToggleLeague(league) },
+                    label = { Text(league.label, style = MaterialTheme.typography.labelLarge) },
+                    leadingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else null,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = accentChipColors,
+                    border = if (selected) null else chipBorder,
+                    modifier = Modifier.height(32.dp)
+                )
+            }
+        }
+
+        // Row 2: Content type + Region quick filters
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("ALL" to "All", "LIVE" to "Live TV", "MOVIE" to "Movies", "SERIES" to "Series")
+                .forEach { (key, label) ->
+                    val selected = contentTypeFilter == key
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onContentTypeChange(key) },
+                        label = { Text(label, style = MaterialTheme.typography.labelLarge) },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else null,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = chipColors,
+                        border = if (selected) null else chipBorder,
+                        modifier = Modifier.height(32.dp)
+                    )
+                }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(colors.outlineVariant)
+            )
+
+            RegionTag.entries.forEach { region ->
+                val selected = region in selectedRegions
+                FilterChip(
+                    selected = selected,
+                    onClick = { onToggleRegion(region) },
+                    label = { Text(region.label, style = MaterialTheme.typography.labelLarge) },
                     leadingIcon = if (selected) {
                         {
                             Icon(
@@ -744,37 +882,9 @@ private fun UnifiedFilterChipsRow(
                     shape = RoundedCornerShape(10.dp),
                     colors = chipColors,
                     border = if (selected) null else chipBorder,
-                    modifier = Modifier.height(34.dp)
+                    modifier = Modifier.height(32.dp)
                 )
             }
-
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(18.dp)
-                .background(colors.outlineVariant)
-        )
-
-        RegionTag.entries.forEach { region ->
-            val selected = region in selectedRegions
-            FilterChip(
-                selected = selected,
-                onClick = { onToggleRegion(region) },
-                label = { Text(region.label, style = MaterialTheme.typography.labelLarge) },
-                leadingIcon = if (selected) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                } else null,
-                shape = RoundedCornerShape(10.dp),
-                colors = chipColors,
-                border = if (selected) null else chipBorder,
-                modifier = Modifier.height(34.dp)
-            )
         }
     }
 }
@@ -785,11 +895,16 @@ private fun GroupsTabView(
     query: String,
     contentTypeFilter: String,
     selectedRegions: Set<RegionTag>,
+    only4kFilter: Boolean,
+    selectedLeagues: Set<FootballLeague>,
     listState: LazyListState,
     onQueryChange: (String) -> Unit,
     onContentTypeChange: (String) -> Unit,
     onToggleRegion: (RegionTag) -> Unit,
+    onToggle4k: () -> Unit,
+    onToggleLeague: (FootballLeague) -> Unit,
     onClearRegions: () -> Unit,
+    onClearQuickFilters: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onToggleStarGroup: (String) -> Unit
 ) {
@@ -805,8 +920,12 @@ private fun GroupsTabView(
         UnifiedFilterChipsRow(
             contentTypeFilter = contentTypeFilter,
             selectedRegions = selectedRegions,
+            only4kFilter = only4kFilter,
+            selectedLeagues = selectedLeagues,
             onContentTypeChange = onContentTypeChange,
-            onToggleRegion = onToggleRegion
+            onToggleRegion = onToggleRegion,
+            onToggle4k = onToggle4k,
+            onToggleLeague = onToggleLeague
         )
 
         if (groups.isEmpty()) {
@@ -823,11 +942,14 @@ private fun GroupsTabView(
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurfaceVariant
                     )
-                    if (selectedRegions.isNotEmpty() || query.isNotBlank() || contentTypeFilter != "ALL") {
+                    if (selectedRegions.isNotEmpty() || only4kFilter || selectedLeagues.isNotEmpty() ||
+                        query.isNotBlank() || contentTypeFilter != "ALL"
+                    ) {
                         Spacer(Modifier.height(12.dp))
                         FilledTonalButton(
                             onClick = {
                                 if (selectedRegions.isNotEmpty()) onClearRegions()
+                                if (only4kFilter || selectedLeagues.isNotEmpty()) onClearQuickFilters()
                                 if (query.isNotBlank()) onQueryChange("")
                                 if (contentTypeFilter != "ALL") onContentTypeChange("ALL")
                             }
@@ -864,12 +986,17 @@ private fun ChannelsTabView(
     query: String,
     contentTypeFilter: String,
     selectedRegions: Set<RegionTag>,
+    only4kFilter: Boolean,
+    selectedLeagues: Set<FootballLeague>,
     activeStreamUrl: String?,
     listState: LazyListState,
     onQueryChange: (String) -> Unit,
     onContentTypeChange: (String) -> Unit,
     onToggleRegion: (RegionTag) -> Unit,
+    onToggle4k: () -> Unit,
+    onToggleLeague: (FootballLeague) -> Unit,
     onClearRegions: () -> Unit,
+    onClearQuickFilters: () -> Unit,
     onLoadMore: () -> Unit,
     onPlayChannel: (ChannelItem) -> Unit,
     onToggleStarChannel: (ChannelItem) -> Unit
@@ -899,8 +1026,12 @@ private fun ChannelsTabView(
         UnifiedFilterChipsRow(
             contentTypeFilter = contentTypeFilter,
             selectedRegions = selectedRegions,
+            only4kFilter = only4kFilter,
+            selectedLeagues = selectedLeagues,
             onContentTypeChange = onContentTypeChange,
-            onToggleRegion = onToggleRegion
+            onToggleRegion = onToggleRegion,
+            onToggle4k = onToggle4k,
+            onToggleLeague = onToggleLeague
         )
 
         if (channelsState.isLoading) {
@@ -927,11 +1058,14 @@ private fun ChannelsTabView(
                         color = colors.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    if (selectedRegions.isNotEmpty() || query.isNotBlank() || contentTypeFilter != "ALL") {
+                    if (selectedRegions.isNotEmpty() || only4kFilter || selectedLeagues.isNotEmpty() ||
+                        query.isNotBlank() || contentTypeFilter != "ALL"
+                    ) {
                         Spacer(Modifier.height(12.dp))
                         FilledTonalButton(
                             onClick = {
                                 if (selectedRegions.isNotEmpty()) onClearRegions()
+                                if (only4kFilter || selectedLeagues.isNotEmpty()) onClearQuickFilters()
                                 if (query.isNotBlank()) onQueryChange("")
                                 if (contentTypeFilter != "ALL") onContentTypeChange("ALL")
                             }

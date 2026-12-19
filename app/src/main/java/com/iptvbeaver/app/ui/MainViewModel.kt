@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.iptvbeaver.app.cast.StreamUrlHelper
 import com.iptvbeaver.app.data.BufferPreset
 import com.iptvbeaver.app.data.ChannelItem
+import com.iptvbeaver.app.data.FootballLeague
 import com.iptvbeaver.app.data.GroupSummary
 import com.iptvbeaver.app.data.IptvRepository
 import com.iptvbeaver.app.data.RegionTag
@@ -55,13 +56,17 @@ data class AllChannelsUiState(
 private data class GroupFilterArgs(
     val type: String,
     val query: String,
-    val regions: Set<RegionTag>
+    val regions: Set<RegionTag>,
+    val only4k: Boolean,
+    val leagues: Set<FootballLeague>
 )
 
 private data class ChannelFilterArgs(
     val type: String,
     val query: String,
     val regions: Set<RegionTag>,
+    val only4k: Boolean,
+    val leagues: Set<FootballLeague>,
     val limit: Int
 )
 
@@ -94,6 +99,12 @@ class MainViewModel(
 
     private val _contentTypeFilter = MutableStateFlow("ALL") // ALL, LIVE, MOVIE, SERIES
     val contentTypeFilter: StateFlow<String> = _contentTypeFilter.asStateFlow()
+
+    private val _only4kFilter = MutableStateFlow(false)
+    val only4kFilter: StateFlow<Boolean> = _only4kFilter.asStateFlow()
+
+    private val _selectedLeagues = MutableStateFlow<Set<FootballLeague>>(emptySet())
+    val selectedLeagues: StateFlow<Set<FootballLeague>> = _selectedLeagues.asStateFlow()
 
     private val _groupQuery = MutableStateFlow("")
     val groupQuery: StateFlow<String> = _groupQuery.asStateFlow()
@@ -134,25 +145,42 @@ class MainViewModel(
     val groups: StateFlow<List<GroupSummary>> = combine(
         _contentTypeFilter,
         _groupQuery,
-        selectedRegions
-    ) { type, query, regions ->
-        GroupFilterArgs(type, query.trim(), regions)
+        selectedRegions,
+        _only4kFilter,
+        _selectedLeagues
+    ) { type, query, regions, only4k, leagues ->
+        GroupFilterArgs(type, query.trim(), regions, only4k, leagues)
     }.flatMapLatest { args ->
-        repo.observeGroups(args.type, onlyStarred = false, query = args.query, regions = args.regions)
+        repo.observeGroups(
+            contentType = args.type,
+            onlyStarred = false,
+            query = args.query,
+            regions = args.regions,
+            only4k = args.only4k,
+            leagues = args.leagues
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val allChannelsState: StateFlow<AllChannelsUiState> = combine(
-        _contentTypeFilter,
-        _channelsQuery.debounce { if (it.isBlank()) 0L else 120L },
-        selectedRegions,
-        _channelsBrowseLimit
-    ) { type, query, regions, limit ->
-        ChannelFilterArgs(type, query.trim(), regions, limit)
+        combine(
+            _contentTypeFilter,
+            _channelsQuery.debounce { if (it.isBlank()) 0L else 120L },
+            selectedRegions
+        ) { type, query, regions -> Triple(type, query.trim(), regions) },
+        combine(
+            _only4kFilter,
+            _selectedLeagues,
+            _channelsBrowseLimit
+        ) { only4k, leagues, limit -> Triple(only4k, leagues, limit) }
+    ) { (type, query, regions), (only4k, leagues, limit) ->
+        ChannelFilterArgs(type, query, regions, only4k, leagues, limit)
     }.flatMapLatest { args ->
         repo.observeAllChannelsPage(
             contentType = args.type,
             query = args.query,
             regions = args.regions,
+            only4k = args.only4k,
+            leagues = args.leagues,
             limit = args.limit
         ).map { page ->
             AllChannelsUiState(
@@ -256,6 +284,23 @@ class MainViewModel(
 
     fun setContentTypeFilter(type: String) {
         _contentTypeFilter.value = type
+        _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
+    }
+
+    fun toggle4kFilter() {
+        _only4kFilter.value = !_only4kFilter.value
+        _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
+    }
+
+    fun toggleLeague(league: FootballLeague) {
+        val current = _selectedLeagues.value
+        _selectedLeagues.value = if (league in current) current - league else current + league
+        _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
+    }
+
+    fun clearQuickFilters() {
+        _only4kFilter.value = false
+        _selectedLeagues.value = emptySet()
         _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
     }
 

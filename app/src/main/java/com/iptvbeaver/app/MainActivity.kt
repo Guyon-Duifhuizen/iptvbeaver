@@ -5,12 +5,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.OrientationEventListener
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -25,12 +29,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.iptvbeaver.app.cast.CastController
+import com.iptvbeaver.app.player.OrientationDecision
+import com.iptvbeaver.app.player.PhysicalOrientation
 import com.iptvbeaver.app.player.PipHelper
 import com.iptvbeaver.app.player.PlaybackService
 import com.iptvbeaver.app.player.PlayerManager
+import com.iptvbeaver.app.player.PlayerOrientationController
+import com.iptvbeaver.app.ui.IptvBeaverTheme
 import com.iptvbeaver.app.ui.MainScreen
 import com.iptvbeaver.app.ui.MainViewModel
-import com.iptvbeaver.app.ui.IptvBeaverTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -45,8 +52,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var castController: CastController
+    private lateinit var orientationController: PlayerOrientationController
+    private var orientationEventListener: OrientationEventListener? = null
+    private var pendingPhysicalOrientation: PhysicalOrientation? = null
+    private var pendingPhysicalSinceMs: Long = 0L
+
     private var isFullscreen by mutableStateOf(false)
     private var isInPipMode by mutableStateOf(false)
+    private var isSettingsOpen: Boolean = false
     private var videoSourceRect: Rect? = null
     private var requestedNotificationPermission = false
     private var isPlaybackServiceActive = false
@@ -92,6 +105,13 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val isTablet = resources.configuration.smallestScreenWidthDp >= 600
+        orientationController = PlayerOrientationController(isTablet = isTablet)
+        orientationController.syncConfigOrientation(
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        )
+        setupOrientationListener()
+
         castController = CastController(
             this,
             onBeforeCast = {
@@ -103,6 +123,7 @@ class MainActivity : AppCompatActivity() {
 
         registerPipActionReceiver()
         observePlaybackAndPipState()
+        syncOrientationContext()
 
         setContent {
             IptvBeaverTheme {
@@ -116,6 +137,12 @@ class MainActivity : AppCompatActivity() {
                     onSetFullscreen = { fullscreen ->
                         setFullscreenMode(fullscreen)
                     },
+                    onSettingsVisibleChanged = { visible ->
+                        if (isSettingsOpen != visible) {
+                            isSettingsOpen = visible
+                            syncOrientationContext()
+                        }
+                    },
                     onEnterPip = {
                         enterPipMode()
                     },
@@ -128,10 +155,10 @@ class MainActivity : AppCompatActivity() {
                         }
                     },
                     onStopPlayback = {
-                        setFullscreenMode(false)
                         videoSourceRect = null
                         playerManager.stopAndClear()
                         stopPlaybackService()
+                        syncOrientationContext()
                         updatePipParams()
                     }
                 )
@@ -166,6 +193,60 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun setupOrientationListener() {
+        orientationEventListener = object : OrientationEventListener(this, SensorManager.SENSOR_DELAY_UI) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (isInPipMode) return
+                val classified = PlayerOrientationController.classifySensorDegrees(orientation) ?: return
+                val now = SystemClock.elapsedRealtime()
+                if (classified != pendingPhysicalOrientation) {
+                    pendingPhysicalOrientation = classified
+                    pendingPhysicalSinceMs = now
+                    return
+                }
+                if (now - pendingPhysicalSinceMs < 250L) return
+
+                val decision = orientationController.onPhysicalOrientationChanged(
+                    physical = classified,
+                    autoRotateEnabled = isSystemAutoRotateEnabled()
+                )
+                if (decision != null) {
+                    applyOrientationDecision(decision)
+                }
+            }
+        }
+    }
+
+    private fun isSystemAutoRotateEnabled(): Boolean {
+        return try {
+            Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun syncOrientationContext() {
+        val playback = playerManager.playbackState.value
+        val hasLocalVideo = playback.activeChannel != null && !castController.state.value.isConnected
+        val decision = orientationController.updatePlaybackContext(
+            hasLocalVideo = hasLocalVideo,
+            isInPipMode = isInPipMode,
+            isSettingsOpen = isSettingsOpen,
+            autoRotateEnabled = isSystemAutoRotateEnabled()
+        )
+        applyOrientationDecision(decision)
+    }
+
+    private fun applyOrientationDecision(decision: OrientationDecision) {
+        isFullscreen = decision.isFullscreen
+        if (!isInPipMode && requestedOrientation != decision.requestedOrientation) {
+            requestedOrientation = decision.requestedOrientation
+        }
+        if (!isInPipMode) {
+            applySystemBars(hidden = decision.hideSystemBars)
+        }
+    }
+
     private fun observePlaybackAndPipState() {
         lifecycleScope.launch {
             combine(
@@ -178,11 +259,7 @@ class MainActivity : AppCompatActivity() {
                 val hasActiveChannel = playback.activeChannel != null
                 val localPlaying = hasActiveChannel && !cast.isConnected
 
-                // Never leave Activity stuck in landscape fullscreen if playback stopped
-                // (e.g. from background notification Stop button or Cast disconnect).
-                if (!hasActiveChannel && isFullscreen) {
-                    setFullscreenMode(false)
-                }
+                syncOrientationContext()
 
                 if (localPlaying && settings.backgroundAudioEnabled && playback.playWhenReady) {
                     maybeRequestNotificationPermission()
@@ -310,6 +387,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (isInPipMode) return
+        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val decision = orientationController.onConfigurationOrientationChanged(
+            isLandscape = isLandscape,
+            autoRotateEnabled = isSystemAutoRotateEnabled()
+        )
+        applyOrientationDecision(decision)
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration
@@ -318,12 +406,13 @@ class MainActivity : AppCompatActivity() {
         isInPipMode = isInPictureInPictureMode
 
         if (!isInPictureInPictureMode) {
+            orientationController.syncConfigOrientation(
+                newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+            )
             if (lifecycle.currentState == Lifecycle.State.CREATED) {
                 // User dismissed/closed the PiP floating window (X or drag-to-close).
-                // Reset fullscreen orientation so reopening the app always starts cleanly in normal mode.
-                if (isFullscreen) {
-                    setFullscreenMode(false)
-                }
+                // Reset fullscreen orientation so reopening the app always starts cleanly in portrait.
+                setFullscreenMode(false)
                 val keepListening = viewModel.settings.value.backgroundAudioEnabled &&
                     playerManager.isActivelyPlayingOrBuffering() &&
                     !castController.state.value.isConnected
@@ -333,12 +422,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 // User expanded/enlarged the PiP window back into the app!
-                val hasActive = playerManager.playbackState.value.activeChannel != null
-                if (!hasActive && isFullscreen) {
-                    setFullscreenMode(false)
-                } else {
-                    applySystemBars(hidden = isFullscreen && hasActive)
-                }
+                syncOrientationContext()
                 updatePipParams()
             }
         }
@@ -349,12 +433,20 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             isInPipMode = isInPictureInPictureMode
         }
-        val hasActive = playerManager.playbackState.value.activeChannel != null
-        if (!hasActive && isFullscreen) {
-            setFullscreenMode(false)
-        } else if (!isInPipMode) {
-            applySystemBars(hidden = isFullscreen && hasActive)
+        orientationController.syncConfigOrientation(
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        )
+        syncOrientationContext()
+        orientationEventListener?.let { listener ->
+            if (listener.canDetectOrientation()) {
+                listener.enable()
+            }
         }
+    }
+
+    override fun onPause() {
+        orientationEventListener?.disable()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -363,26 +455,30 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             isInPipMode = isInPictureInPictureMode
         }
-        val hasActive = playerManager.playbackState.value.activeChannel != null
-        if (!hasActive && isFullscreen) {
-            setFullscreenMode(false)
-        } else if (!isInPipMode) {
-            applySystemBars(hidden = isFullscreen && hasActive)
-        }
+        syncOrientationContext()
     }
 
     private fun setFullscreenMode(fullscreen: Boolean) {
-        isFullscreen = fullscreen
-        if (fullscreen) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            applySystemBars(hidden = true)
-        } else {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            applySystemBars(hidden = false)
-        }
+        val decision = orientationController.onUserToggleFullscreen(
+            enterFullscreen = fullscreen,
+            autoRotateEnabled = isSystemAutoRotateEnabled()
+        )
+        applyOrientationDecision(decision)
     }
 
     private fun applySystemBars(hidden: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val targetCutoutMode = if (hidden) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+            if (window.attributes.layoutInDisplayCutoutMode != targetCutoutMode) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = targetCutoutMode
+                }
+            }
+        }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = false
@@ -400,9 +496,7 @@ class MainActivity : AppCompatActivity() {
         if (isChangingConfigurations) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) return
 
-        // Reset fullscreen when leaving to background (covers Android 8-11 PiP dismissal
-        // where onPictureInPictureModeChanged(false) fires before onStop) so reopening
-        // never gets stuck in forced landscape.
+        // Reset fullscreen when leaving to background so reopening never gets stuck in landscape.
         if (isFullscreen) {
             setFullscreenMode(false)
         }
@@ -422,6 +516,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        orientationEventListener?.disable()
+        orientationEventListener = null
         try {
             unregisterReceiver(pipActionReceiver)
         } catch (_: IllegalArgumentException) {

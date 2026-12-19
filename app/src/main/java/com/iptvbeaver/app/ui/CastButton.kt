@@ -3,6 +3,7 @@ package com.iptvbeaver.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.View
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -18,9 +19,12 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-fun CastMediaRouteButton(modifier: Modifier = Modifier) {
+fun CastMediaRouteButton(
+    modifier: Modifier = Modifier,
+    interactive: Boolean = true
+) {
     AndroidView(
-        modifier = modifier.size(44.dp),
+        modifier = modifier.size(40.dp),
         factory = { context ->
             val activityContext = context.findActivity() ?: context
             MediaRouteButton(activityContext).apply {
@@ -30,6 +34,11 @@ fun CastMediaRouteButton(modifier: Modifier = Modifier) {
                     // Gracefully ignore on devices without Google Play Services
                 }
             }
+        },
+        update = { view ->
+            view.isEnabled = interactive
+            view.isClickable = interactive
+            view.visibility = if (interactive) View.VISIBLE else View.INVISIBLE
         }
     )
 }

@@ -475,4 +475,79 @@ class IptvBeaverSimulationTest {
         val inGroupFuzzy = repo.observeChannelsInGroup("NL| SPORT HD/4K", "zigo voetbl").first()
         assertEquals(listOf("http://x/nl2.ts"), inGroupFuzzy.map { it.streamUrl })
     }
+
+    @Test
+    fun testFourKAndLeagueQuickFiltersEndToEnd() = runBlocking {
+        val sample = listOf(
+            ChannelEntity(name = "##### 4K ᵁᴴᴰ ³⁸⁴⁰ᴾ #####", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/div.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "4K: ELEVEN SPORTS ᴾᴸ ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/el4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "4K: V SPORT+ ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/vs4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NOW: SKY SPORTS MAIN EVENT ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "UK| NOW TV SPORT ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/sky4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "DE: SKY SPORT BUNDESLIGA ᵁᴴᴰ ³⁸⁴⁰ᴾ", groupName = "DE| BUNDESLIGA HD/4K", logoUrl = "", streamUrl = "http://x/bl4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "DE: SKY SPORT BUNDESLIGA 1 HD (720P)", groupName = "DE| BUNDESLIGA HD/4K", logoUrl = "", streamUrl = "http://x/bl720.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NL: ESPN UHD", groupName = "NL| SPORT HD/4K", logoUrl = "", streamUrl = "http://x/espn4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NL: ESPN 1 HD", groupName = "NL| SPORT HD/4K", logoUrl = "", streamUrl = "http://x/espnhd.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "ES: MOVISTAR LALIGA HD", groupName = "ES| LA LIGA HD", logoUrl = "", streamUrl = "http://x/llhd.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "ES: MOVISTAR LALIGA ᵁᴴᴰ", groupName = "ES| LA LIGA HD", logoUrl = "", streamUrl = "http://x/ll4k.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "UK: SKY SPORTS F1 UHD", groupName = "UK| NOW TV SPORT ᵁᴴᴰ ³⁸⁴⁰ᴾ", logoUrl = "", streamUrl = "http://x/f14k.ts", tvgId = "", contentType = "LIVE")
+        )
+        db.iptvDao().insertChannels(sample)
+
+        // 1) 4K filter on Channels returns all true 4K/UHD streams and excludes dividers, 720p, and plain HD
+        val only4k = repo.observeAllChannels(contentType = "ALL", query = "", only4k = true, limit = 50).first()
+        val only4kUrls = only4k.map { it.streamUrl }.toSet()
+        assertTrue("http://x/el4k.ts" in only4kUrls)
+        assertTrue("http://x/vs4k.ts" in only4kUrls)
+        assertTrue("http://x/sky4k.ts" in only4kUrls)
+        assertTrue("http://x/bl4k.ts" in only4kUrls)
+        assertTrue("http://x/espn4k.ts" in only4kUrls)
+        assertTrue("http://x/ll4k.ts" in only4kUrls)
+        assertFalse("http://x/div.ts" in only4kUrls)
+        assertFalse("http://x/bl720.ts" in only4kUrls)
+        assertFalse("http://x/espnhd.ts" in only4kUrls)
+        assertFalse("http://x/llhd.ts" in only4kUrls)
+
+        // 2) La Liga filter matches Spanish La Liga + Eleven Sports 4K; combined with 4K excludes plain HD
+        val laLigaAll = repo.observeAllChannels(
+            contentType = "ALL",
+            query = "",
+            leagues = setOf(com.iptvbeaver.app.data.FootballLeague.LA_LIGA),
+            limit = 50
+        ).first()
+        assertTrue(laLigaAll.any { it.streamUrl == "http://x/llhd.ts" })
+        assertTrue(laLigaAll.any { it.streamUrl == "http://x/ll4k.ts" })
+        assertTrue(laLigaAll.any { it.streamUrl == "http://x/el4k.ts" })
+
+        val laLiga4k = repo.observeAllChannels(
+            contentType = "ALL",
+            query = "",
+            only4k = true,
+            leagues = setOf(com.iptvbeaver.app.data.FootballLeague.LA_LIGA),
+            limit = 50
+        ).first()
+        assertTrue(laLiga4k.any { it.streamUrl == "http://x/ll4k.ts" })
+        assertTrue(laLiga4k.any { it.streamUrl == "http://x/el4k.ts" })
+        assertFalse(laLiga4k.any { it.streamUrl == "http://x/llhd.ts" })
+
+        // 3) Premier League filter excludes F1 channel
+        val plChannels = repo.observeAllChannels(
+            contentType = "ALL",
+            query = "",
+            leagues = setOf(com.iptvbeaver.app.data.FootballLeague.PREMIER_LEAGUE),
+            limit = 50
+        ).first()
+        assertTrue(plChannels.any { it.streamUrl == "http://x/sky4k.ts" })
+        assertTrue(plChannels.any { it.streamUrl == "http://x/vs4k.ts" })
+        assertFalse(plChannels.any { it.streamUrl == "http://x/f14k.ts" })
+
+        // 4) Groups tab with 4K + Bundesliga ranks 4K hub and DE| BUNDESLIGA HD/4K
+        val bl4kGroups = repo.observeGroups(
+            contentType = "ALL",
+            onlyStarred = false,
+            query = "",
+            only4k = true,
+            leagues = setOf(com.iptvbeaver.app.data.FootballLeague.BUNDESLIGA)
+        ).first()
+        assertEquals(listOf("4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ", "DE| BUNDESLIGA HD/4K"), bl4kGroups.map { it.name })
+    }
 }

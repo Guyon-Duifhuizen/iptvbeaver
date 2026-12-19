@@ -387,7 +387,7 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "IPTVBeaver v1.7.0",
+                text = "IPTVBeaver v1.8.0",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
