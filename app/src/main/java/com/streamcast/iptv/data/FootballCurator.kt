@@ -4,7 +4,8 @@ enum class FootballLeague(val key: String, val label: String) {
     ALL("ALL", "All UHD"),
     PREMIER_LEAGUE("PL", "Premier League"),
     BUNDESLIGA("BL", "Bundesliga"),
-    EREDIVISIE("ED", "Eredivisie")
+    EREDIVISIE("ED", "Eredivisie"),
+    LA_LIGA("LL", "La Liga")
 }
 
 enum class QualityBadge(val label: String) {

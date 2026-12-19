@@ -121,6 +121,38 @@ interface IptvDao {
                   OR name LIKE '%PORTUG%'
               ))
           )
+          AND (
+              :only4k = 0
+              OR name LIKE '%4K%' OR name LIKE '%UHD%' OR name LIKE '%3840%' OR name LIKE '%2160%' OR name LIKE '%HDR%'
+              OR name LIKE '%ᵁᴴᴰ%' OR name LIKE '%³⁸⁴⁰%' OR name LIKE '%⁴ᴷ%' OR name LIKE '%⁴ᵏ%' OR name LIKE '%ᴜʜᴅ%'
+              OR (name LIKE '%TNT%' AND name LIKE '%ULTIMATE%')
+              OR groupName LIKE '4K|%' OR groupName LIKE '%UHD%' OR groupName LIKE '%3840%' OR groupName LIKE '%2160%'
+              OR groupName LIKE '%ᵁᴴᴰ%' OR groupName LIKE '%³⁸⁴⁰%' OR groupName LIKE '%⁴ᴷ%' OR groupName LIKE '%ᴜʜᴅ%'
+          )
+          AND (
+              :filterByLeague = 0
+              OR (:matchPl = 1 AND (
+                  name LIKE '%PREMIER%' OR name LIKE '%EPL%' OR name LIKE '%SKY SPORT%' OR name LIKE '%TNT%'
+                  OR name LIKE '%BT SPORT%' OR name LIKE '%V SPORT%' OR name LIKE '%VIAPLAY%' OR name LIKE '%OPTUS%' OR name LIKE '%PEACOCK%'
+                  OR groupName LIKE '%PREMIER%' OR groupName LIKE '%EPL%' OR groupName LIKE '%NOW TV SPORT%'
+                  OR groupName LIKE '%TNT%' OR groupName LIKE '%VIAPLAY%'
+              ))
+              OR (:matchBl = 1 AND (
+                  name LIKE '%BUNDESLIGA%' OR name LIKE '%SKY SPORT%' OR name LIKE '%DAZN%' OR name LIKE '%BLUE SPORT%'
+                  OR name LIKE '%V SPORT%' OR name LIKE '%VIAPLAY%' OR name LIKE '%ELEVEN%' OR name LIKE '%PROSIEBEN%' OR name LIKE '%RTL UHD%'
+                  OR groupName LIKE '%BUNDESLIGA%' OR groupName LIKE '%BLUE SPORT%' OR groupName LIKE '%DAZN%' OR groupName LIKE '%VIAPLAY%'
+              ))
+              OR (:matchEd = 1 AND (
+                  name LIKE '%EREDIVISIE%' OR name LIKE '%ESPN%' OR name LIKE '%ZIGGO%' OR name LIKE '%NPO 1%'
+                  OR groupName LIKE '%EREDIVISIE%' OR groupName LIKE 'NL| SPORT%' OR groupName LIKE 'NL| TELE2%'
+                  OR groupName LIKE 'NL| CANAL+%' OR groupName LIKE 'NL| ESPN%' OR groupName LIKE 'NL| ZIGGO%'
+              ))
+              OR (:matchLl = 1 AND (
+                  name LIKE '%LALIGA%' OR name LIKE '%LA LIGA%' OR name LIKE '%MOVISTAR%' OR name LIKE '%DAZN%'
+                  OR name LIKE '%ZIGGO%' OR name LIKE '%ELEVEN%' OR name LIKE '%PREMIER SPORT%' OR name LIKE '%BEIN%'
+                  OR groupName LIKE '%LALIGA%' OR groupName LIKE '%LA LIGA%' OR groupName LIKE 'ES|%'
+              ))
+          )
         ORDER BY name COLLATE NOCASE ASC
         LIMIT 1500
         """
@@ -137,7 +169,13 @@ interface IptvDao {
         matchUk: Boolean = false,
         matchDe: Boolean = false,
         matchEs: Boolean = false,
-        matchPt: Boolean = false
+        matchPt: Boolean = false,
+        only4k: Boolean = false,
+        filterByLeague: Boolean = false,
+        matchPl: Boolean = false,
+        matchBl: Boolean = false,
+        matchEd: Boolean = false,
+        matchLl: Boolean = false
     ): Flow<List<ChannelItem>>
 
     @Query(
@@ -187,6 +225,38 @@ interface IptvDao {
                   OR name LIKE '%PORTUG%'
               ))
           )
+          AND (
+              :only4k = 0
+              OR name LIKE '%4K%' OR name LIKE '%UHD%' OR name LIKE '%3840%' OR name LIKE '%2160%' OR name LIKE '%HDR%'
+              OR name LIKE '%ᵁᴴᴰ%' OR name LIKE '%³⁸⁴⁰%' OR name LIKE '%⁴ᴷ%' OR name LIKE '%⁴ᵏ%' OR name LIKE '%ᴜʜᴅ%'
+              OR (name LIKE '%TNT%' AND name LIKE '%ULTIMATE%')
+              OR groupName LIKE '4K|%' OR groupName LIKE '%UHD%' OR groupName LIKE '%3840%' OR groupName LIKE '%2160%'
+              OR groupName LIKE '%ᵁᴴᴰ%' OR groupName LIKE '%³⁸⁴⁰%' OR groupName LIKE '%⁴ᴷ%' OR groupName LIKE '%ᴜʜᴅ%'
+          )
+          AND (
+              :filterByLeague = 0
+              OR (:matchPl = 1 AND (
+                  name LIKE '%PREMIER%' OR name LIKE '%EPL%' OR name LIKE '%SKY SPORT%' OR name LIKE '%TNT%'
+                  OR name LIKE '%BT SPORT%' OR name LIKE '%V SPORT%' OR name LIKE '%VIAPLAY%' OR name LIKE '%OPTUS%' OR name LIKE '%PEACOCK%'
+                  OR groupName LIKE '%PREMIER%' OR groupName LIKE '%EPL%' OR groupName LIKE '%NOW TV SPORT%'
+                  OR groupName LIKE '%TNT%' OR groupName LIKE '%VIAPLAY%'
+              ))
+              OR (:matchBl = 1 AND (
+                  name LIKE '%BUNDESLIGA%' OR name LIKE '%SKY SPORT%' OR name LIKE '%DAZN%' OR name LIKE '%BLUE SPORT%'
+                  OR name LIKE '%V SPORT%' OR name LIKE '%VIAPLAY%' OR name LIKE '%ELEVEN%' OR name LIKE '%PROSIEBEN%' OR name LIKE '%RTL UHD%'
+                  OR groupName LIKE '%BUNDESLIGA%' OR groupName LIKE '%BLUE SPORT%' OR groupName LIKE '%DAZN%' OR groupName LIKE '%VIAPLAY%'
+              ))
+              OR (:matchEd = 1 AND (
+                  name LIKE '%EREDIVISIE%' OR name LIKE '%ESPN%' OR name LIKE '%ZIGGO%' OR name LIKE '%NPO 1%'
+                  OR groupName LIKE '%EREDIVISIE%' OR groupName LIKE 'NL| SPORT%' OR groupName LIKE 'NL| TELE2%'
+                  OR groupName LIKE 'NL| CANAL+%' OR groupName LIKE 'NL| ESPN%' OR groupName LIKE 'NL| ZIGGO%'
+              ))
+              OR (:matchLl = 1 AND (
+                  name LIKE '%LALIGA%' OR name LIKE '%LA LIGA%' OR name LIKE '%MOVISTAR%' OR name LIKE '%DAZN%'
+                  OR name LIKE '%ZIGGO%' OR name LIKE '%ELEVEN%' OR name LIKE '%PREMIER SPORT%' OR name LIKE '%BEIN%'
+                  OR groupName LIKE '%LALIGA%' OR groupName LIKE '%LA LIGA%' OR groupName LIKE 'ES|%'
+              ))
+          )
         ORDER BY id ASC
         LIMIT :limit
         """
@@ -200,7 +270,13 @@ interface IptvDao {
         matchUk: Boolean = false,
         matchDe: Boolean = false,
         matchEs: Boolean = false,
-        matchPt: Boolean = false
+        matchPt: Boolean = false,
+        only4k: Boolean = false,
+        filterByLeague: Boolean = false,
+        matchPl: Boolean = false,
+        matchBl: Boolean = false,
+        matchEd: Boolean = false,
+        matchLl: Boolean = false
     ): Flow<List<ChannelItem>>
 
     @Query(

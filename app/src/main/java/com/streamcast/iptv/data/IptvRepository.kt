@@ -34,7 +34,9 @@ class IptvRepository(
         contentType: String,
         onlyStarred: Boolean,
         query: String,
-        regions: Set<RegionTag> = emptySet()
+        regions: Set<RegionTag> = emptySet(),
+        only4k: Boolean = false,
+        leagues: Set<FootballLeague> = emptySet()
     ): Flow<List<GroupSummary>> = combine(
         dao.observeRawGroups(contentType, ""),
         dao.observeStarredGroupNames()
@@ -45,10 +47,18 @@ class IptvRepository(
             val starred = row.name in starredSet
             if (onlyStarred && !starred) return@mapNotNull null
             if (!RegionFilter.matchesGroup(row.name, regions)) return@mapNotNull null
+            if (!QuickFilter.matchesGroup(row.name, only4k, leagues)) return@mapNotNull null
             GroupSummary(name = row.name, channelCount = row.channelCount, isStarred = starred)
         }
         if (trimmedQuery.isEmpty()) {
-            candidates
+            if (only4k || leagues.isNotEmpty()) {
+                candidates.sortedWith(
+                    compareByDescending<GroupSummary> { QuickFilter.groupPriority(it.name) }
+                        .thenBy { it.name.lowercase() }
+                )
+            } else {
+                candidates
+            }
         } else {
             candidates.mapNotNull { group ->
                 val score = FuzzyMatcher.score(trimmedQuery, group.name) ?: return@mapNotNull null
@@ -95,7 +105,9 @@ class IptvRepository(
     fun searchChannelsGlobal(
         contentType: String,
         query: String,
-        regions: Set<RegionTag> = emptySet()
+        regions: Set<RegionTag> = emptySet(),
+        only4k: Boolean = false,
+        leagues: Set<FootballLeague> = emptySet()
     ): Flow<List<ChannelItem>> {
         val trimmedQuery = query.trim()
         val primaryAnchors = FuzzyMatcher.buildSqlAnchors(trimmedQuery)
@@ -109,6 +121,12 @@ class IptvRepository(
         val matchEs = RegionTag.ES in regions
         val matchPt = RegionTag.PT in regions
 
+        val filterByLeague = leagues.isNotEmpty()
+        val matchPl = FootballLeague.PREMIER_LEAGUE in leagues
+        val matchBl = FootballLeague.BUNDESLIGA in leagues
+        val matchEd = FootballLeague.EREDIVISIE in leagues
+        val matchLl = FootballLeague.LA_LIGA in leagues
+
         val primaryFlow = dao.searchRawChannelsByAnchors(
             contentType = contentType,
             matchAll = true,
@@ -121,7 +139,13 @@ class IptvRepository(
             matchUk = matchUk,
             matchDe = matchDe,
             matchEs = matchEs,
-            matchPt = matchPt
+            matchPt = matchPt,
+            only4k = only4k,
+            filterByLeague = filterByLeague,
+            matchPl = matchPl,
+            matchBl = matchBl,
+            matchEd = matchEd,
+            matchLl = matchLl
         )
 
         val combinedCandidatesFlow: Flow<List<ChannelItem>> = primaryFlow.flatMapLatest { primaryRows ->
@@ -141,7 +165,13 @@ class IptvRepository(
                     matchUk = matchUk,
                     matchDe = matchDe,
                     matchEs = matchEs,
-                    matchPt = matchPt
+                    matchPt = matchPt,
+                    only4k = only4k,
+                    filterByLeague = filterByLeague,
+                    matchPl = matchPl,
+                    matchBl = matchBl,
+                    matchEd = matchEd,
+                    matchLl = matchLl
                 ).let { fallbackFlow ->
                     combine(flowOf(primaryRows), fallbackFlow) { p, f ->
                         val merged = ArrayList<ChannelItem>(p.size + f.size)
@@ -165,11 +195,13 @@ class IptvRepository(
             val starredSet = starredUrls.toHashSet()
             candidates.mapNotNull { ch ->
                 if (!RegionFilter.matchesChannel(ch.name, ch.groupName, regions)) return@mapNotNull null
+                if (!QuickFilter.matchesChannel(ch.name, ch.groupName, only4k, leagues)) return@mapNotNull null
                 val score = FuzzyMatcher.scoreChannel(trimmedQuery, ch.name, ch.groupName)
                     ?: return@mapNotNull null
                 ch.copy(isStarred = ch.streamUrl in starredSet) to score
             }.sortedWith(
                 compareByDescending<Pair<ChannelItem, Int>> { it.second }
+                    .thenByDescending { QuickFilter.channelQualityPriority(it.first.name, it.first.groupName) }
                     .thenBy { it.first.name.lowercase() }
             ).take(250).map { it.first }
         }.flowOn(Dispatchers.Default)
@@ -184,16 +216,24 @@ class IptvRepository(
         contentType: String,
         query: String,
         regions: Set<RegionTag> = emptySet(),
+        only4k: Boolean = false,
+        leagues: Set<FootballLeague> = emptySet(),
         limit: Int = 250
     ): Flow<AllChannelsPage> {
         val trimmedQuery = query.trim()
         if (FuzzyMatcher.normalizeForSearch(trimmedQuery).length >= 2) {
-            return combine(searchChannelsGlobal(contentType, trimmedQuery, regions)) { arr ->
+            return combine(searchChannelsGlobal(contentType, trimmedQuery, regions, only4k, leagues)) { arr ->
                 AllChannelsPage(channels = arr[0], hasMore = false)
             }
         }
         val filterByRegion = regions.isNotEmpty()
-        val fetchLimit = if (filterByRegion) (limit + 150) else limit
+        val filterByLeague = leagues.isNotEmpty()
+        val hasQuickFilter = only4k || filterByLeague
+        val fetchLimit = when {
+            hasQuickFilter -> maxOf(limit + 400, 1_500)
+            filterByRegion -> limit + 150
+            else -> limit
+        }
         return combine(
             dao.observeRawAllChannels(
                 contentType = contentType,
@@ -204,18 +244,34 @@ class IptvRepository(
                 matchUk = RegionTag.UK in regions,
                 matchDe = RegionTag.DE in regions,
                 matchEs = RegionTag.ES in regions,
-                matchPt = RegionTag.PT in regions
+                matchPt = RegionTag.PT in regions,
+                only4k = only4k,
+                filterByLeague = filterByLeague,
+                matchPl = FootballLeague.PREMIER_LEAGUE in leagues,
+                matchBl = FootballLeague.BUNDESLIGA in leagues,
+                matchEd = FootballLeague.EREDIVISIE in leagues,
+                matchLl = FootballLeague.LA_LIGA in leagues
             ),
             dao.observeStarredChannelUrls()
         ) { rows, starredUrls ->
             val starredSet = starredUrls.toHashSet()
-            val filtered = rows.asSequence()
+            val matched = rows.asSequence()
                 .filter { RegionFilter.matchesChannel(it.name, it.groupName, regions) }
-                .take(limit)
+                .filter { QuickFilter.matchesChannel(it.name, it.groupName, only4k, leagues) }
                 .map { it.copy(isStarred = it.streamUrl in starredSet) }
                 .toList()
-            val hasMore = rows.size >= fetchLimit || filtered.size >= limit
-            AllChannelsPage(channels = filtered, hasMore = hasMore)
+            val ordered = if (hasQuickFilter) {
+                matched.sortedWith(
+                    compareByDescending<ChannelItem> {
+                        QuickFilter.channelQualityPriority(it.name, it.groupName)
+                    }.thenBy { it.id }
+                )
+            } else {
+                matched
+            }
+            val page = ordered.take(limit)
+            val hasMore = rows.size >= fetchLimit || ordered.size > limit
+            AllChannelsPage(channels = page, hasMore = hasMore)
         }.flowOn(Dispatchers.Default)
     }
 
@@ -223,9 +279,11 @@ class IptvRepository(
         contentType: String,
         query: String,
         regions: Set<RegionTag> = emptySet(),
+        only4k: Boolean = false,
+        leagues: Set<FootballLeague> = emptySet(),
         limit: Int = 250
     ): Flow<List<ChannelItem>> = combine(
-        observeAllChannelsPage(contentType, query, regions, limit)
+        observeAllChannelsPage(contentType, query, regions, only4k, leagues, limit)
     ) { arr -> arr[0].channels }
 
     fun observeStarredChannels(query: String): Flow<List<ChannelItem>> =
