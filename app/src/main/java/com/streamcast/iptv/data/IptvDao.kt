@@ -142,6 +142,69 @@ interface IptvDao {
 
     @Query(
         """
+        SELECT id, name, groupName, logoUrl, streamUrl, tvgId, contentType, 0 AS isStarred
+        FROM channels
+        WHERE (:contentType = 'ALL' OR contentType = :contentType)
+          AND (:query = '' OR name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
+          AND (
+              :filterByRegion = 0
+              OR (:matchNl = 1 AND (
+                  groupName LIKE 'NL|%' OR groupName LIKE 'NL:%' OR groupName LIKE 'NL %' OR groupName LIKE 'NL-%' OR groupName LIKE 'NL_%'
+                  OR groupName LIKE '%|NL|%' OR groupName LIKE '%|NL:%' OR groupName LIKE '%|NL %' OR groupName LIKE '%| NL%' OR groupName LIKE '%[NL]%' OR groupName LIKE '%(NL)%'
+                  OR groupName LIKE '%NETHERLAND%' OR groupName LIKE '%NEDERLAND%' OR groupName LIKE '%HOLLAND%' OR groupName LIKE '%DUTCH%'
+                  OR name LIKE 'NL|%' OR name LIKE 'NL:%' OR name LIKE 'NL %' OR name LIKE 'NL-%' OR name LIKE '%[NL]%' OR name LIKE '%(NL)%' OR name LIKE '%|NL%'
+                  OR name LIKE '%NETHERLAND%' OR name LIKE '%NEDERLAND%' OR name LIKE '%HOLLAND%' OR name LIKE '%DUTCH%'
+              ))
+              OR (:matchUk = 1 AND (
+                  groupName LIKE 'UK|%' OR groupName LIKE 'UK:%' OR groupName LIKE 'UK %' OR groupName LIKE 'UK-%' OR groupName LIKE 'UK_%'
+                  OR groupName LIKE 'GB|%' OR groupName LIKE 'GB:%' OR groupName LIKE 'GB %' OR groupName LIKE 'GB-%' OR groupName LIKE 'GB_%'
+                  OR groupName LIKE '%|UK|%' OR groupName LIKE '%|UK:%' OR groupName LIKE '%|UK %' OR groupName LIKE '%| UK%' OR groupName LIKE '%[UK]%' OR groupName LIKE '%(UK)%'
+                  OR groupName LIKE '%|GB|%' OR groupName LIKE '%|GB:%' OR groupName LIKE '%|GB %' OR groupName LIKE '%| GB%' OR groupName LIKE '%[GB]%' OR groupName LIKE '%(GB)%'
+                  OR groupName LIKE '%UNITED KINGDOM%' OR groupName LIKE '%BRITISH%'
+                  OR name LIKE 'UK|%' OR name LIKE 'UK:%' OR name LIKE 'UK %' OR name LIKE 'UK-%' OR name LIKE 'GB|%' OR name LIKE 'GB:%' OR name LIKE 'GB %' OR name LIKE 'GB-%'
+                  OR name LIKE '%[UK]%' OR name LIKE '%(UK)%' OR name LIKE '%|UK%' OR name LIKE '%[GB]%' OR name LIKE '%(GB)%' OR name LIKE '%|GB%'
+                  OR name LIKE '%UNITED KINGDOM%' OR name LIKE '%BRITISH%'
+              ))
+              OR (:matchDe = 1 AND (
+                  groupName LIKE 'DE|%' OR groupName LIKE 'DE:%' OR groupName LIKE 'DE %' OR groupName LIKE 'DE-%' OR groupName LIKE 'DE_%'
+                  OR groupName LIKE '%|DE|%' OR groupName LIKE '%|DE:%' OR groupName LIKE '%|DE %' OR groupName LIKE '%| DE%' OR groupName LIKE '%[DE]%' OR groupName LIKE '%(DE)%'
+                  OR groupName LIKE '%GERMAN%' OR groupName LIKE '%DEUTSCH%'
+                  OR name LIKE 'DE|%' OR name LIKE 'DE:%' OR name LIKE 'DE %' OR name LIKE 'DE-%' OR name LIKE '%[DE]%' OR name LIKE '%(DE)%' OR name LIKE '%|DE%'
+                  OR name LIKE '%GERMAN%' OR name LIKE '%DEUTSCH%'
+              ))
+              OR (:matchEs = 1 AND (
+                  groupName LIKE 'ES|%' OR groupName LIKE 'ES:%' OR groupName LIKE 'ES %' OR groupName LIKE 'ES-%' OR groupName LIKE 'ES_%'
+                  OR groupName LIKE '%|ES|%' OR groupName LIKE '%|ES:%' OR groupName LIKE '%|ES %' OR groupName LIKE '%| ES%' OR groupName LIKE '%[ES]%' OR groupName LIKE '%(ES)%'
+                  OR groupName LIKE '%SPAIN%' OR groupName LIKE '%SPANISH%' OR groupName LIKE '%ESPANA%' OR groupName LIKE '%ESPAÑA%' OR groupName LIKE '%España%' OR groupName LIKE '%españa%'
+                  OR name LIKE 'ES|%' OR name LIKE 'ES:%' OR name LIKE 'ES %' OR name LIKE 'ES-%' OR name LIKE '%[ES]%' OR name LIKE '%(ES)%' OR name LIKE '%|ES%'
+                  OR name LIKE '%SPAIN%' OR name LIKE '%SPANISH%' OR name LIKE '%ESPANA%' OR name LIKE '%ESPAÑA%' OR name LIKE '%España%' OR name LIKE '%españa%'
+              ))
+              OR (:matchPt = 1 AND (
+                  groupName LIKE 'PT|%' OR groupName LIKE 'PT:%' OR groupName LIKE 'PT %' OR groupName LIKE 'PT-%' OR groupName LIKE 'PT_%'
+                  OR groupName LIKE '%|PT|%' OR groupName LIKE '%|PT:%' OR groupName LIKE '%|PT %' OR groupName LIKE '%| PT%' OR groupName LIKE '%[PT]%' OR groupName LIKE '%(PT)%'
+                  OR groupName LIKE '%PORTUG%'
+                  OR name LIKE 'PT|%' OR name LIKE 'PT:%' OR name LIKE 'PT %' OR name LIKE 'PT-%' OR name LIKE '%[PT]%' OR name LIKE '%(PT)%' OR name LIKE '%|PT%'
+                  OR name LIKE '%PORTUG%'
+              ))
+          )
+        ORDER BY id ASC
+        LIMIT :limit
+        """
+    )
+    fun observeRawAllChannels(
+        contentType: String,
+        query: String,
+        limit: Int,
+        filterByRegion: Boolean = false,
+        matchNl: Boolean = false,
+        matchUk: Boolean = false,
+        matchDe: Boolean = false,
+        matchEs: Boolean = false,
+        matchPt: Boolean = false
+    ): Flow<List<ChannelItem>>
+
+    @Query(
+        """
         SELECT COALESCE(c.id, 0) AS id,
                sc.name AS name,
                sc.groupName AS groupName,

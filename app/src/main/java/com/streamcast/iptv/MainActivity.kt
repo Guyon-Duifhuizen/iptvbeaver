@@ -384,6 +384,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun applySystemBars(hidden: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
         if (hidden) {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

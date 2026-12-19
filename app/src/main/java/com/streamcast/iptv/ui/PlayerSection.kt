@@ -20,20 +20,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CastConnected
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +61,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.streamcast.iptv.cast.CastUiState
+import com.streamcast.iptv.data.BufferPreset
 import com.streamcast.iptv.data.ChannelItem
 import com.streamcast.iptv.player.PlayerManager
 
@@ -70,7 +71,7 @@ fun VideoPlayerPanel(
     channel: ChannelItem,
     streamUrl: String,
     userAgent: String,
-    bufferPreset: com.streamcast.iptv.data.BufferPreset,
+    bufferPreset: BufferPreset,
     playerManager: PlayerManager,
     castState: CastUiState,
     isFullscreen: Boolean,
@@ -88,6 +89,7 @@ fun VideoPlayerPanel(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val playbackSnapshot by playerManager.playbackState.collectAsState()
     var retryNonce by remember { mutableIntStateOf(0) }
     var lastHandledRetryNonce by remember { mutableIntStateOf(0) }
@@ -148,11 +150,10 @@ fun VideoPlayerPanel(
 
         Box(modifier = videoBoxModifier) {
             if (castState.isConnected) {
-                // Casting Mode Banner
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(SurfaceDark)
+                        .background(colors.surfaceContainerLow)
                         .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -160,40 +161,36 @@ fun VideoPlayerPanel(
                     Icon(
                         imageVector = Icons.Default.CastConnected,
                         contentDescription = null,
-                        tint = AccentBlue,
-                        modifier = Modifier.size(44.dp)
+                        tint = colors.primary,
+                        modifier = Modifier.size(40.dp)
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Casting to ${castState.deviceName}",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
+                        color = colors.onSurface
                     )
                     Text(
-                        text = "${channel.name}  •  $formatTag",
+                        text = "${channel.name} • $formatTag",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = onCastTogglePlayPause,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Button(onClick = onCastTogglePlayPause) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Play / Pause")
                         }
-                        OutlinedButton(onClick = onRecast) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        FilledTonalButton(onClick = onRecast) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Reload")
                         }
                         OutlinedButton(onClick = onCastDisconnect) {
-                            Text("Stop", color = DangerRed)
+                            Text("Stop", color = colors.error)
                         }
                     }
                 }
@@ -230,7 +227,7 @@ fun VideoPlayerPanel(
 
                 if (isBuffering && errorMessage == null) {
                     CircularProgressIndicator(
-                        color = AccentBlue,
+                        color = colors.primary,
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
@@ -239,7 +236,7 @@ fun VideoPlayerPanel(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xCC0B0F17))
+                            .background(colors.scrim.copy(alpha = 0.82f))
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -247,26 +244,26 @@ fun VideoPlayerPanel(
                         Text(
                             text = "Stream couldn't play",
                             style = MaterialTheme.typography.titleSmall,
-                            color = DangerRed,
+                            color = colors.error,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = errorMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
+                            color = colors.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { retryNonce++ }) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Retry")
                             }
-                            OutlinedButton(onClick = onToggleFormat) {
-                                Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                            FilledTonalButton(onClick = onToggleFormat) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Try TS / HLS")
                             }
@@ -278,11 +275,11 @@ fun VideoPlayerPanel(
 
         // Compact Player Control Strip (hidden while in floating PiP mini-window)
         if (!isInPipMode) {
-            Surface(color = SurfaceDark, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -290,14 +287,14 @@ fun VideoPlayerPanel(
                             text = channel.name,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
+                            color = colors.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${channel.groupName}  •  $formatTag",
+                            text = "${channel.groupName} • $formatTag",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
+                            color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -308,9 +305,9 @@ fun VideoPlayerPanel(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = if (channel.isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            imageVector = if (channel.isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
                             contentDescription = "Star channel",
-                            tint = if (channel.isStarred) StarGold else TextSecondary,
+                            tint = if (channel.isStarred) colors.tertiary else colors.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -320,9 +317,9 @@ fun VideoPlayerPanel(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SwapHoriz,
+                            imageVector = Icons.Rounded.SwapHoriz,
                             contentDescription = "Switch TS / HLS",
-                            tint = TextSecondary,
+                            tint = colors.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -341,9 +338,9 @@ fun VideoPlayerPanel(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = "Open in external player / cast app",
-                            tint = TextSecondary,
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open in external player",
+                            tint = colors.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -356,9 +353,9 @@ fun VideoPlayerPanel(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.PictureInPictureAlt,
-                                contentDescription = "Mini window (Picture-in-Picture)",
-                                tint = TextPrimary,
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Picture-in-Picture",
+                                tint = colors.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -369,9 +366,9 @@ fun VideoPlayerPanel(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                             contentDescription = "Fullscreen",
-                            tint = TextPrimary,
+                            tint = colors.onSurface,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -381,9 +378,9 @@ fun VideoPlayerPanel(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = "Close player",
-                            tint = TextSecondary,
+                            tint = colors.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }

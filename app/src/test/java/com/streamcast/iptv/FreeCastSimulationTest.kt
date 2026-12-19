@@ -312,24 +312,67 @@ class FreeCastSimulationTest {
             vm.saveGroupChannelScrollPosition("DE| LIVE", 1, 20)
 
             vm.closeGroup()
-            vm.selectTab(MainTab.PICKS)
-            vm.savePicksScrollPosition(7, 45)
+            vm.selectTab(MainTab.CHANNELS)
+            vm.saveChannelsScrollPosition(7, 45)
             vm.selectTab(MainTab.STARRED)
             vm.saveStarredScrollPosition(5, 30)
             vm.selectTab(MainTab.GROUPS)
 
-            assertEquals(ScrollPosition(7, 45), vm.picksScrollPosition)
+            assertEquals(ScrollPosition(7, 45), vm.channelsScrollPosition)
             assertEquals(ScrollPosition(42, 180), vm.groupsScrollPosition)
             assertEquals(ScrollPosition(5, 30), vm.starredScrollPosition)
             assertEquals(ScrollPosition(2, 64), vm.getGroupChannelScrollPosition("NL| LIVE"))
             assertEquals(ScrollPosition(1, 20), vm.getGroupChannelScrollPosition("DE| LIVE"))
 
             // Negative values clamp safely to 0
-            vm.saveSearchScrollPosition(-3, -10)
-            assertEquals(ScrollPosition(0, 0), vm.searchScrollPosition)
+            vm.saveChannelsScrollPosition(-3, -10)
+            assertEquals(ScrollPosition(0, 0), vm.channelsScrollPosition)
         } finally {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun testAllChannelsBrowseFilterPaginationAndSearch() = runBlocking {
+        val sample = listOf(
+            ChannelEntity(name = "NL: NPO 1 HD", groupName = "NL| LIVE", logoUrl = "", streamUrl = "http://x/npo1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "NL: ESPN 1 UHD", groupName = "NL| SPORT", logoUrl = "", streamUrl = "http://x/espn1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "UK: BBC ONE", groupName = "UK| LIVE", logoUrl = "", streamUrl = "http://x/bbc1.ts", tvgId = "", contentType = "LIVE"),
+            ChannelEntity(name = "Inception (2010)", groupName = "NL| MOVIES", logoUrl = "", streamUrl = "http://x/mov1.mp4", tvgId = "", contentType = "MOVIE"),
+            ChannelEntity(name = "DE: SKY BUNDESLIGA", groupName = "DE| SPORT", logoUrl = "", streamUrl = "http://x/debl.ts", tvgId = "", contentType = "LIVE")
+        )
+        db.iptvDao().insertChannels(sample)
+
+        // 1) Empty query returns all channels in natural order
+        val all = repo.observeAllChannels(contentType = "ALL", query = "", regions = emptySet(), limit = 50).first()
+        assertEquals(5, all.size)
+
+        // 2) Pagination limit caps browse rows cleanly
+        val firstTwo = repo.observeAllChannels(contentType = "ALL", query = "", regions = emptySet(), limit = 2).first()
+        assertEquals(listOf("NL: NPO 1 HD", "NL: ESPN 1 UHD"), firstTwo.map { it.name })
+
+        // 3) Content type filter works on All Channels browse
+        val moviesOnly = repo.observeAllChannels(contentType = "MOVIE", query = "", regions = emptySet(), limit = 50).first()
+        assertEquals(listOf("Inception (2010)"), moviesOnly.map { it.name })
+
+        // 4) Region filter works on All Channels browse
+        val nlOnly = repo.observeAllChannels(
+            contentType = "ALL",
+            query = "",
+            regions = setOf(com.streamcast.iptv.data.RegionTag.NL),
+            limit = 50
+        ).first()
+        assertEquals(3, nlOnly.size)
+        assertTrue(nlOnly.all { it.groupName.startsWith("NL|") })
+
+        // 5) Fuzzy search works through observeAllChannels
+        val fuzzy = repo.observeAllChannels(
+            contentType = "ALL",
+            query = "bundsliga",
+            regions = emptySet(),
+            limit = 50
+        ).first()
+        assertEquals(listOf("DE: SKY BUNDESLIGA"), fuzzy.map { it.name })
     }
 
     @Test

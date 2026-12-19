@@ -175,6 +175,59 @@ class IptvRepository(
         }.flowOn(Dispatchers.Default)
     }
 
+    data class AllChannelsPage(
+        val channels: List<ChannelItem>,
+        val hasMore: Boolean
+    )
+
+    fun observeAllChannelsPage(
+        contentType: String,
+        query: String,
+        regions: Set<RegionTag> = emptySet(),
+        limit: Int = 250
+    ): Flow<AllChannelsPage> {
+        val trimmedQuery = query.trim()
+        if (FuzzyMatcher.normalizeForSearch(trimmedQuery).length >= 2) {
+            return combine(searchChannelsGlobal(contentType, trimmedQuery, regions)) { arr ->
+                AllChannelsPage(channels = arr[0], hasMore = false)
+            }
+        }
+        val filterByRegion = regions.isNotEmpty()
+        val fetchLimit = if (filterByRegion) (limit + 150) else limit
+        return combine(
+            dao.observeRawAllChannels(
+                contentType = contentType,
+                query = trimmedQuery,
+                limit = fetchLimit,
+                filterByRegion = filterByRegion,
+                matchNl = RegionTag.NL in regions,
+                matchUk = RegionTag.UK in regions,
+                matchDe = RegionTag.DE in regions,
+                matchEs = RegionTag.ES in regions,
+                matchPt = RegionTag.PT in regions
+            ),
+            dao.observeStarredChannelUrls()
+        ) { rows, starredUrls ->
+            val starredSet = starredUrls.toHashSet()
+            val filtered = rows.asSequence()
+                .filter { RegionFilter.matchesChannel(it.name, it.groupName, regions) }
+                .take(limit)
+                .map { it.copy(isStarred = it.streamUrl in starredSet) }
+                .toList()
+            val hasMore = rows.size >= fetchLimit || filtered.size >= limit
+            AllChannelsPage(channels = filtered, hasMore = hasMore)
+        }.flowOn(Dispatchers.Default)
+    }
+
+    fun observeAllChannels(
+        contentType: String,
+        query: String,
+        regions: Set<RegionTag> = emptySet(),
+        limit: Int = 250
+    ): Flow<List<ChannelItem>> = combine(
+        observeAllChannelsPage(contentType, query, regions, limit)
+    ) { arr -> arr[0].channels }
+
     fun observeStarredChannels(query: String): Flow<List<ChannelItem>> =
         dao.observeStarredChannels(query)
 
