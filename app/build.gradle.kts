@@ -1,9 +1,23 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(propKey: String, envKey: String): String? =
+    keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.iptvbeaver.app"
@@ -32,11 +46,36 @@ android {
         }
     }
 
+    val releaseStorePath = signingProp("storeFile", "IPTVBEAVER_KEYSTORE_PATH")
+    val releaseStoreFile = releaseStorePath?.let { path ->
+        val raw = File(path)
+        if (raw.isAbsolute) raw else rootProject.file(path)
+    }
+    val hasReleaseKeystore = releaseStoreFile?.exists() == true &&
+        signingProp("storePassword", "IPTVBEAVER_KEYSTORE_PASSWORD") != null &&
+        signingProp("keyAlias", "IPTVBEAVER_KEY_ALIAS") != null &&
+        signingProp("keyPassword", "IPTVBEAVER_KEY_PASSWORD") != null
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = signingProp("storePassword", "IPTVBEAVER_KEYSTORE_PASSWORD")
+                keyAlias = signingProp("keyAlias", "IPTVBEAVER_KEY_ALIAS")
+                keyPassword = signingProp("keyPassword", "IPTVBEAVER_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -55,6 +94,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
