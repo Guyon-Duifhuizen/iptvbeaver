@@ -287,6 +287,11 @@ class MainViewModel(
         _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
     }
 
+    fun toggleContentTypeFilter(type: String) {
+        _contentTypeFilter.value = if (_contentTypeFilter.value == type) "ALL" else type
+        _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
+    }
+
     fun toggle4kFilter() {
         _only4kFilter.value = !_only4kFilter.value
         _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
@@ -298,10 +303,25 @@ class MainViewModel(
         _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
     }
 
+    fun clearLeagues() {
+        _selectedLeagues.value = emptySet()
+        _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
+    }
+
     fun clearQuickFilters() {
         _only4kFilter.value = false
         _selectedLeagues.value = emptySet()
         _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
+    }
+
+    fun clearAllFilters() {
+        _contentTypeFilter.value = "ALL"
+        _only4kFilter.value = false
+        _selectedLeagues.value = emptySet()
+        _channelsBrowseLimit.value = INITIAL_CHANNELS_LIMIT
+        viewModelScope.launch {
+            repo.setSelectedRegions(emptySet())
+        }
     }
 
     fun setGroupQuery(query: String) {

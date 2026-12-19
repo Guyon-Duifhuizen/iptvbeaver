@@ -2,6 +2,10 @@ package com.iptvbeaver.app
 
 import com.iptvbeaver.app.data.FootballLeague
 import com.iptvbeaver.app.data.QuickFilter
+import com.iptvbeaver.app.data.RegionTag
+import com.iptvbeaver.app.ui.formatLeagueFilterLabel
+import com.iptvbeaver.app.ui.formatRegionFilterLabel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,6 +80,25 @@ class QuickFilterTest {
                 only4k = true,
                 selectedLeagues = setOf(FootballLeague.LA_LIGA)
             )
+        )
+    }
+
+    @Test
+    fun testDropdownFilterPillLabelFormatting() {
+        assertEquals("League", formatLeagueFilterLabel(emptySet()))
+        assertEquals("Eredivisie", formatLeagueFilterLabel(setOf(FootballLeague.EREDIVISIE)))
+        assertEquals(
+            "Leagues (2)",
+            formatLeagueFilterLabel(setOf(FootballLeague.LA_LIGA, FootballLeague.PREMIER_LEAGUE))
+        )
+
+        assertEquals("Region", formatRegionFilterLabel(emptySet()))
+        assertEquals("NL", formatRegionFilterLabel(setOf(RegionTag.NL)))
+        // Canonical RegionTag.entries order regardless of set insertion order
+        assertEquals("NL, UK", formatRegionFilterLabel(setOf(RegionTag.UK, RegionTag.NL)))
+        assertEquals(
+            "NL, UK +2",
+            formatRegionFilterLabel(setOf(RegionTag.PT, RegionTag.DE, RegionTag.UK, RegionTag.NL))
         )
     }
 }

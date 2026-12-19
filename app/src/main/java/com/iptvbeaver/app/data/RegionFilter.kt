@@ -7,36 +7,42 @@ package com.iptvbeaver.app.data
 enum class RegionTag(
     val code: String,
     val label: String,
+    val displayName: String,
     val prefixes: List<String>,
     val keywords: List<String>
 ) {
     NL(
         code = "NL",
         label = "NL",
+        displayName = "Netherlands",
         prefixes = listOf("NL"),
         keywords = listOf("NETHERLANDS", "NEDERLAND", "HOLLAND", "DUTCH")
     ),
     UK(
         code = "UK",
         label = "UK",
+        displayName = "United Kingdom",
         prefixes = listOf("UK", "GB"),
         keywords = listOf("UNITED KINGDOM", "BRITISH")
     ),
     DE(
         code = "DE",
         label = "DE",
+        displayName = "Germany",
         prefixes = listOf("DE"),
         keywords = listOf("GERMANY", "GERMAN", "DEUTSCH")
     ),
     ES(
         code = "ES",
         label = "ES",
+        displayName = "Spain",
         prefixes = listOf("ES"),
         keywords = listOf("SPAIN", "SPANISH", "ESPANA", "ESPAÑA")
     ),
     PT(
         code = "PT",
         label = "PT",
+        displayName = "Portugal",
         prefixes = listOf("PT"),
         keywords = listOf("PORTUGAL", "PORTUGUESE", "PORTUGUES", "PORTUGUÊS")
     );
