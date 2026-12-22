@@ -1,0 +1,103 @@
+name: Build iOS IPA (Unsigned for SideStore)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - "feat/**"
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode environment
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Resolve Swift Package dependencies
+        run: |
+          xcodebuild \
+            -project ios/IPTVBeaver.xcodeproj \
+            -scheme IPTVBeaver \
+            -resolvePackageDependencies \
+            -clonedSourcePackagesDirPath ios/.spm-cache
+
+      - name: Build unsigned Release iOS app (arm64)
+        run: |
+          xcodebuild \
+            -project ios/IPTVBeaver.xcodeproj \
+            -scheme IPTVBeaver \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build/DerivedData \
+            -clonedSourcePackagesDirPath ios/.spm-cache \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+
+      - name: Package unsigned IPA for SideStore
+        id: package
+        run: |
+          VERSION=$(grep 'MARKETING_VERSION:' ios/project.yml | head -n 1 | sed -E 's/.*"(.*)".*/\1/')
+          VERSION=${VERSION:-1.8.1}
+          APP_PATH="ios/build/DerivedData/Build/Products/Release-iphoneos/IPTVBeaver.app"
+
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built app not found at $APP_PATH"
+            find ios/build -maxdepth 5
+            exit 1
+          fi
+
+          STAGE_DIR="ios/build/ipa-stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          cp -R "$APP_PATH" "$STAGE_DIR/Payload/IPTVBeaver.app"
+
+          # Ensure completely clean unsigned bundle for SideStore re-signing
+          rm -rf "$STAGE_DIR/Payload/IPTVBeaver.app/_CodeSignature"
+
+          echo "=== Verify binary & bundle ==="
+          file "$STAGE_DIR/Payload/IPTVBeaver.app/IPTVBeaver"
+          ls -la "$STAGE_DIR/Payload/IPTVBeaver.app"
+
+          IPA_NAME="IPTVBeaver-v${VERSION}.ipa"
+          (cd "$STAGE_DIR" && zip -r -y "../${IPA_NAME}" Payload)
+          ls -lh "ios/build/${IPA_NAME}"
+
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "ipa_path=ios/build/${IPA_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPTVBeaver-iOS-IPA
+          path: ${{ steps.package.outputs.ipa_path }}
+          retention-days: 30
+          if-no-files-found: error

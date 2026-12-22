@@ -21,3 +21,9 @@ The compact R8-minified APK is generated at `app/build/outputs/apk/release/app-r
 ### Release Signing
 To produce update-compatible release APKs across machines, place `iptvbeaver-release.jks` and `keystore.properties` (both gitignored) in the repository root before running `gradle assembleRelease`, or pass `IPTVBEAVER_KEYSTORE_PATH`, `IPTVBEAVER_KEYSTORE_PASSWORD`, `IPTVBEAVER_KEY_ALIAS`, and `IPTVBEAVER_KEY_PASSWORD` as environment variables. If omitted, release builds fall back to the local debug keystore.
 
+## iOS & iPadOS (SideStore)
+
+A native Swift / SwiftUI version of IPTVBeaver targeting **iOS / iPadOS 15+** lives in `ios/`, powered by a hybrid **AVPlayer + VLCKit** playback engine (native AirPlay & Picture-in-Picture for HLS/MP4 + VLCKit for MPEG-TS/MKV/RTSP, with automatic fallback and background audio).
+
+- **Generate Xcode project:** `cd ios && xcodegen generate`
+- **Build unsigned `.ipa` via GitHub Actions:** Trigger the **Build iOS IPA (Unsigned for SideStore)** workflow (`.github/workflows/build-ios-ipa.yml`) on `macos-latest` to download `IPTVBeaver-v<version>.ipa` for SideStore installation.

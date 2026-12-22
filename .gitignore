@@ -15,3 +15,8 @@
 keystore.properties
 .kotlin/
 
+# iOS / Xcode build outputs
+ios/build/
+ios/.spm-cache/
+ios/*.xcodeproj/
+*.ipa
