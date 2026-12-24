@@ -21,3 +21,7 @@ The compact R8-minified APK is generated at `app/build/outputs/apk/release/app-r
 ### Release Signing
 To produce update-compatible release APKs across machines, place `iptvbeaver-release.jks` and `keystore.properties` (both gitignored) in the repository root before running `gradle assembleRelease`, or pass `IPTVBEAVER_KEYSTORE_PATH`, `IPTVBEAVER_KEYSTORE_PASSWORD`, `IPTVBEAVER_KEY_ALIAS`, and `IPTVBEAVER_KEY_PASSWORD` as environment variables. If omitted, release builds fall back to the local debug keystore.
 
+### Releases & Obtainium Updates
+Pushing a version tag (e.g. `git tag v1.8.2 && git push origin v1.8.2`) or manually triggering the **Release Signed Android APK** workflow (`.github/workflows/release-apk.yml`) automatically builds, release-signs (using GitHub Actions secrets), verifies, and attaches `IPTVBeaver-vX.Y.Z.apk` to a GitHub Release so Obtainium can update the app directly from `https://github.com/Guyon-Duifhuizen/iptvbeaver`.
+
+
