@@ -1,4 +1,8 @@
-# IPTVBeaver
+<p align="center">
+  <img src="assets/app-icon.png" alt="IPTVBeaver app icon" width="128" height="128" />
+</p>
+
+<h1 align="center">IPTVBeaver</h1>
 
 An ad-free, fast Android IPTV player built for massive M3U / `m3u_plus` playlists with **Starred Groups**, **Starred Channels**, instant SQLite search, **Media3 (ExoPlayer)** playback, and **Google Cast (Chromecast)** support.
 
