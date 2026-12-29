@@ -1,6 +1,9 @@
 package com.iptvbeaver.app.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +71,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -545,7 +550,8 @@ fun MainScreen(
                     WelcomeSetupView(
                         initialUrl = settings.playlistUrl,
                         syncState = syncState,
-                        onLoadPlaylist = { url -> viewModel.syncPlaylist(url) }
+                        onLoadPlaylist = { url -> viewModel.syncPlaylist(url) },
+                        onRestoreBackup = { uri -> viewModel.restoreFromBackup(uri) }
                     )
                 } else if (selectedGroup != null) {
                     val grpName = selectedGroup!!
@@ -635,10 +641,14 @@ fun MainScreen(
 private fun WelcomeSetupView(
     initialUrl: String,
     syncState: SyncState,
-    onLoadPlaylist: (String) -> Unit
+    onLoadPlaylist: (String) -> Unit,
+    onRestoreBackup: (Uri) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
+    val restorePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onRestoreBackup(uri) }
 
     Column(
         modifier = Modifier
@@ -707,6 +717,22 @@ private fun WelcomeSetupView(
                 Text("Load playlist")
             }
         }
+        Spacer(Modifier.height(8.dp))
+        TextButton(
+            onClick = { restorePicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+            enabled = !syncState.isSyncing,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Restore backup")
+        }
+        Text(
+            text = "Your link and stars are saved automatically to Download/IPTVBeaver.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
 
         if (syncState.error != null) {
             Spacer(Modifier.height(12.dp))

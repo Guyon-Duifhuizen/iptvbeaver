@@ -27,8 +27,8 @@ android {
         applicationId = "com.iptvbeaver.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.8.1"
+        versionCode = 14
+        versionName = "1.8.2"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -102,6 +102,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+// Export Room schema JSON so every DB version bump ships a real migration (no data wipes)
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
