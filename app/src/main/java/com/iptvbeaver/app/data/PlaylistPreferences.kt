@@ -135,4 +135,19 @@ class PlaylistPreferences(private val context: Context) {
     suspend fun setLastSyncedAt(timestamp: Long) {
         context.dataStore.edit { it[Keys.LAST_SYNCED_AT] = timestamp }
     }
+
+    /** Overwrites all settings in one atomic edit (used by backup restore). */
+    suspend fun restore(settings: UserSettings) {
+        context.dataStore.edit {
+            it[Keys.PLAYLIST_URL] = settings.playlistUrl.trim()
+            it[Keys.USER_AGENT] = settings.userAgent.trim().ifEmpty { UserSettings.DEFAULT_USER_AGENT }
+            it[Keys.PREFER_HLS_FOR_CAST] = settings.preferHlsForCast
+            it[Keys.USE_LOCAL_CAST_PROXY] = settings.useLocalCastProxy
+            it[Keys.BUFFER_PRESET] = settings.bufferPreset.key
+            it[Keys.PIP_ENABLED] = settings.pipEnabled
+            it[Keys.BACKGROUND_AUDIO_ENABLED] = settings.backgroundAudioEnabled
+            it[Keys.SELECTED_REGIONS] = settings.selectedRegions.map { r -> r.code }.toSet()
+            it[Keys.LAST_SYNCED_AT] = settings.lastSyncedAt
+        }
+    }
 }

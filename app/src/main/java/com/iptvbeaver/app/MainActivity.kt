@@ -48,7 +48,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val viewModel: MainViewModel by viewModels {
-        MainViewModel.Factory((application as IptvBeaverApp).repository, playerManager)
+        MainViewModel.Factory(
+            (application as IptvBeaverApp).repository,
+            playerManager,
+            (application as IptvBeaverApp).backupManager
+        )
     }
 
     private lateinit var castController: CastController

@@ -48,6 +48,19 @@ interface IptvDao {
     @Query("SELECT streamUrl FROM starred_channels ORDER BY starredAt DESC")
     fun observeStarredChannelUrls(): Flow<List<String>>
 
+    // Full rows for on-device backup (ordered so snapshots compare stably)
+    @Query("SELECT * FROM starred_groups ORDER BY starredAt DESC, groupName ASC")
+    fun observeStarredGroupEntities(): Flow<List<StarredGroupEntity>>
+
+    @Query("SELECT * FROM starred_channels ORDER BY starredAt DESC, streamUrl ASC")
+    fun observeStarredChannelEntities(): Flow<List<StarredChannelEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun starGroups(entities: List<StarredGroupEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun starChannels(entities: List<StarredChannelEntity>)
+
     @Query(
         """
         SELECT id, name, groupName, logoUrl, streamUrl, tvgId, contentType, 0 AS isStarred

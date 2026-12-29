@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -339,6 +340,21 @@ class IptvRepository(
 
     suspend fun setSelectedRegions(regions: Set<RegionTag>) {
         preferences.setSelectedRegions(regions)
+    }
+
+    /** Live view of everything worth backing up (link, settings, stars). */
+    fun observeBackupSnapshot(): Flow<AppBackup> = combine(
+        preferences.settings,
+        dao.observeStarredGroupEntities(),
+        dao.observeStarredChannelEntities()
+    ) { settings, groups, channels -> AppBackup.from(settings, groups, channels) }
+        .distinctUntilChanged()
+
+    /** Restores settings (overwrite) and stars (merged into existing ones). */
+    suspend fun restoreBackup(backup: AppBackup) {
+        preferences.restore(backup.toUserSettings())
+        if (backup.starredGroups.isNotEmpty()) dao.starGroups(backup.starredGroups)
+        if (backup.starredChannels.isNotEmpty()) dao.starChannels(backup.starredChannels)
     }
 
     suspend fun saveSettings(

@@ -1,9 +1,11 @@
 package com.iptvbeaver.app.ui
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.iptvbeaver.app.cast.StreamUrlHelper
+import com.iptvbeaver.app.data.BackupManager
 import com.iptvbeaver.app.data.BufferPreset
 import com.iptvbeaver.app.data.ChannelItem
 import com.iptvbeaver.app.data.FootballLeague
@@ -73,7 +75,8 @@ private data class ChannelFilterArgs(
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(
     private val repo: IptvRepository,
-    private val playerManager: PlayerManager
+    private val playerManager: PlayerManager,
+    private val backupManager: BackupManager? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = repo.settings.stateIn(
@@ -418,6 +421,24 @@ class MainViewModel(
         }
     }
 
+    /** Restores link, settings and stars from a picked backup file, then reloads the playlist. */
+    fun restoreFromBackup(uri: Uri) {
+        val manager = backupManager ?: return
+        if (_syncState.value.isSyncing) return
+        viewModelScope.launch {
+            try {
+                val backup = manager.restoreFromUri(uri)
+                if (backup.playlistUrl.isNotBlank()) {
+                    syncPlaylist(backup.playlistUrl, backup.userAgent)
+                } else {
+                    _syncState.value = SyncState(successMessage = "Backup restored")
+                }
+            } catch (e: Exception) {
+                _syncState.value = SyncState(error = e.message ?: "Could not restore backup")
+            }
+        }
+    }
+
     fun clearSyncMessages() {
         _syncState.value = _syncState.value.copy(error = null, successMessage = null)
     }
@@ -444,11 +465,12 @@ class MainViewModel(
 
     class Factory(
         private val repo: IptvRepository,
-        private val playerManager: PlayerManager
+        private val playerManager: PlayerManager,
+        private val backupManager: BackupManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repo, playerManager) as T
+            return MainViewModel(repo, playerManager, backupManager) as T
         }
     }
 

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older Auto Backup. Only small user data: settings + backup JSON.
+     The channels database is skipped (it can exceed the 25 MB limit and is re-downloaded). -->
+<full-backup-content>
+    <include domain="file" path="datastore/" />
+    <include domain="file" path="backup/" />
+</full-backup-content>
